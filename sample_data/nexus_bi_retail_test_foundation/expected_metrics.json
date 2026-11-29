@@ -1,0 +1,39 @@
+{
+  "currency": "PKR",
+  "period": {
+    "start": "2025-01-01",
+    "end": "2025-12-31"
+  },
+  "row_counts": {
+    "total_transaction_lines": 5000,
+    "sale_lines": 4750,
+    "return_lines": 250,
+    "unique_customers": 800,
+    "unique_products": 20,
+    "unique_orders": 2500
+  },
+  "financial_metrics": {
+    "sales_gross": "84944421.51",
+    "sales_discount": "5561733.98",
+    "sales_revenue_after_discount": "79382687.53",
+    "gross_returns": "3253121.24",
+    "return_discount": "208879.43",
+    "net_returns_refund": "3044241.81",
+    "net_revenue": "76338445.72",
+    "sales_cogs": "56934638.58",
+    "restocked_return_cost_reversal": "1582415.59",
+    "net_cogs": "55352222.99",
+    "gross_profit": "20986222.73",
+    "profit_margin_percent": "27.4910"
+  },
+  "calculation_rules": {
+    "sales_gross": "Sum(Quantity * Unit_Price) for Sale rows.",
+    "sales_revenue_after_discount": "Sales gross minus sale Discount_Amount.",
+    "net_returns_refund": "Return gross minus return Discount_Amount.",
+    "net_revenue": "Sales revenue after discount minus net returns/refund.",
+    "net_cogs": "Sale COGS minus cost of returned units marked Restocked=True.",
+    "gross_profit": "Net revenue minus net COGS.",
+    "profit_margin_percent": "Gross profit / net revenue * 100.",
+    "date_basis": "Each sale or return is attributed to its own Transaction_Date."
+  }
+}

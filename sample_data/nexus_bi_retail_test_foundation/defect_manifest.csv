@@ -1,0 +1,118 @@
+Defect_ID,Row_Index_0_Based,Line_ID_At_Injection,Column,Original_Value,Injected_Value,Defect_Type,Severity
+DEF-001,0,LINE-S-003583,Customer_ID,CUST-0023,,missing_customer_id,error
+DEF-002,1,LINE-S-002485,Customer_ID,CUST-0612,,missing_customer_id,error
+DEF-003,2,LINE-S-000840,Customer_ID,CUST-0030,,missing_customer_id,error
+DEF-004,3,LINE-S-000799,Customer_ID,CUST-0395,,missing_customer_id,error
+DEF-005,4,LINE-S-003224,Customer_ID,CUST-0702,,missing_customer_id,error
+DEF-006,5,LINE-S-002099,Customer_ID,CUST-0685,,missing_customer_id,error
+DEF-007,6,LINE-S-000369,Customer_ID,CUST-0536,,missing_customer_id,error
+DEF-008,7,LINE-S-001727,Customer_ID,CUST-0194,,missing_customer_id,error
+DEF-009,8,LINE-S-004014,Customer_ID,CUST-0301,,missing_customer_id,error
+DEF-010,9,LINE-S-000321,Customer_ID,CUST-0415,,missing_customer_id,error
+DEF-011,10,LINE-S-001779,Customer_ID,CUST-0106,,missing_customer_id,error
+DEF-012,11,LINE-S-002991,Customer_ID,CUST-0517,,missing_customer_id,error
+DEF-013,12,LINE-S-002437,Customer_ID,CUST-0338,,missing_customer_id,error
+DEF-014,13,LINE-S-004359,Customer_ID,CUST-0215,,missing_customer_id,error
+DEF-015,14,LINE-S-000575,Customer_ID,CUST-0267,,missing_customer_id,error
+DEF-016,15,LINE-S-004084,Customer_ID,CUST-0086,,missing_customer_id,error
+DEF-017,16,LINE-S-002262,Customer_ID,CUST-0466,,missing_customer_id,error
+DEF-018,17,LINE-S-004196,Customer_ID,CUST-0125,,missing_customer_id,error
+DEF-019,18,LINE-S-000829,Customer_ID,CUST-0265,,missing_customer_id,error
+DEF-020,19,LINE-S-001879,Customer_ID,CUST-0733,,missing_customer_id,error
+DEF-021,20,LINE-S-000616,Category,Electronics,,missing_category,error
+DEF-022,21,LINE-S-004268,Category,Groceries,,missing_category,error
+DEF-023,22,LINE-S-001376,Category,Beauty and Personal Care,,missing_category,error
+DEF-024,23,LINE-S-000588,Category,Beauty and Personal Care,,missing_category,error
+DEF-025,24,LINE-S-000839,Category,Accessories,,missing_category,error
+DEF-026,25,LINE-S-003142,Category,Electronics,,missing_category,error
+DEF-027,26,LINE-S-001862,Category,Clothing,,missing_category,error
+DEF-028,27,LINE-S-000838,Category,Groceries,,missing_category,error
+DEF-029,28,LINE-S-000760,Category,Accessories,,missing_category,error
+DEF-030,29,LINE-S-000451,Category,Beauty and Personal Care,,missing_category,error
+DEF-031,30,LINE-S-002020,Category,Electronics,,missing_category,error
+DEF-032,31,LINE-S-001814,Category,Home Appliances,,missing_category,error
+DEF-033,32,LINE-S-000276,Category,Clothing,,missing_category,error
+DEF-034,33,LINE-S-003293,Category,Home Appliances,,missing_category,error
+DEF-035,34,LINE-S-004056,Category,Electronics,,missing_category,error
+DEF-036,35,LINE-S-001471,Unit_Price,4087.87,nan,missing_unit_price,error
+DEF-037,36,LINE-S-002124,Unit_Price,1250.29,nan,missing_unit_price,error
+DEF-038,37,LINE-S-003844,Unit_Price,5750.83,nan,missing_unit_price,error
+DEF-039,38,LINE-S-001633,Unit_Price,1840.02,nan,missing_unit_price,error
+DEF-040,39,LINE-S-003858,Unit_Price,859.41,nan,missing_unit_price,error
+DEF-041,40,LINE-S-002617,Unit_Price,8002.64,nan,missing_unit_price,error
+DEF-042,41,LINE-S-002295,Unit_Price,7373.91,nan,missing_unit_price,error
+DEF-043,42,LINE-S-003749,Unit_Price,4577.05,nan,missing_unit_price,error
+DEF-044,43,LINE-S-003114,Transaction_Date,2025-01-03,2025-13-40,invalid_date,error
+DEF-045,44,LINE-S-004276,Transaction_Date,2025-01-03,2025-13-40,invalid_date,error
+DEF-046,45,LINE-S-000810,Transaction_Date,2025-01-03,2025-13-40,invalid_date,error
+DEF-047,46,LINE-S-002677,Transaction_Date,2025-01-04,2025-13-40,invalid_date,error
+DEF-048,47,LINE-S-004576,Transaction_Date,2025-01-04,2025-13-40,invalid_date,error
+DEF-049,48,LINE-S-003216,Transaction_Date,2025-01-04,2025-13-40,invalid_date,error
+DEF-050,49,LINE-S-004301,Transaction_Date,2025-01-04,2025-13-40,invalid_date,error
+DEF-051,50,LINE-S-002826,Transaction_Date,2025-01-04,2025-13-40,invalid_date,error
+DEF-052,51,LINE-S-000920,Quantity,4,-4,negative_quantity,error
+DEF-053,52,LINE-S-001984,Quantity,4,-4,negative_quantity,error
+DEF-054,53,LINE-S-003694,Quantity,2,-2,negative_quantity,error
+DEF-055,54,LINE-S-001537,Quantity,4,-4,negative_quantity,error
+DEF-056,55,LINE-S-000309,Quantity,2,-2,negative_quantity,error
+DEF-057,56,LINE-S-002228,Quantity,4,-4,negative_quantity,error
+DEF-058,57,LINE-S-002601,Quantity,3,-3,negative_quantity,error
+DEF-059,58,LINE-S-000733,Quantity,3,-3,negative_quantity,error
+DEF-060,59,LINE-S-002967,Quantity,1,0,zero_quantity,error
+DEF-061,60,LINE-S-001689,Quantity,1,0,zero_quantity,error
+DEF-062,61,LINE-S-002706,Quantity,3,0,zero_quantity,error
+DEF-063,62,LINE-S-003505,Quantity,1,0,zero_quantity,error
+DEF-064,63,LINE-S-003123,Quantity,2,0,zero_quantity,error
+DEF-065,64,LINE-S-001494,Quantity,1,0,zero_quantity,error
+DEF-066,65,LINE-S-000649,Quantity,1,0,zero_quantity,error
+DEF-067,66,LINE-S-003482,Quantity,1,0,zero_quantity,error
+DEF-068,67,LINE-S-001753,Unit_Price,858.62,-100.0,negative_unit_price,error
+DEF-069,68,LINE-S-004137,Unit_Price,1258.22,-100.0,negative_unit_price,error
+DEF-070,69,LINE-S-000677,Unit_Price,1945.89,-100.0,negative_unit_price,error
+DEF-071,70,LINE-S-000978,Unit_Price,1276.61,-100.0,negative_unit_price,error
+DEF-072,71,LINE-S-003049,Unit_Price,1889.5,-100.0,negative_unit_price,error
+DEF-073,72,LINE-S-001000,Discount_Amount,2196.76,19888.88,discount_exceeds_line_gross,error
+DEF-074,73,LINE-S-003006,Discount_Amount,20.49,2883.08,discount_exceeds_line_gross,error
+DEF-075,74,LINE-S-002377,Discount_Amount,327.02,9038.3,discount_exceeds_line_gross,error
+DEF-076,75,LINE-S-003228,Discount_Amount,247.0,3075.64,discount_exceeds_line_gross,error
+DEF-077,76,LINE-S-003284,Discount_Amount,387.88,16935.66,discount_exceeds_line_gross,error
+DEF-078,77,LINE-S-003321,Category,Clothing,Clothings,inconsistent_category_label,warning
+DEF-079,78,LINE-S-001032,Category,Clothing,Clothings,inconsistent_category_label,warning
+DEF-080,79,LINE-S-001691,Category,Electronics,electronic,inconsistent_category_label,warning
+DEF-081,80,LINE-S-001788,Category,Groceries,Grocery,inconsistent_category_label,warning
+DEF-082,81,LINE-S-001579,Category,Electronics,electronic,inconsistent_category_label,warning
+DEF-083,82,LINE-S-002046,Category,Groceries,Grocery,inconsistent_category_label,warning
+DEF-084,83,LINE-S-004743,Category,Clothing,Clothings,inconsistent_category_label,warning
+DEF-085,84,LINE-S-000851,Category,Clothing,Clothings,inconsistent_category_label,warning
+DEF-086,85,LINE-S-001651,Category,Electronics,electronic,inconsistent_category_label,warning
+DEF-087,86,LINE-S-001604,Category,Electronics,electronic,inconsistent_category_label,warning
+DEF-088,87,LINE-S-002341,Category,Groceries,Grocery,inconsistent_category_label,warning
+DEF-089,88,LINE-S-000966,Category,Beauty and Personal Care,Beauty & Personal care,inconsistent_category_label,warning
+DEF-090,89,LINE-S-000780,Category,Beauty and Personal Care,Beauty & Personal care,inconsistent_category_label,warning
+DEF-091,90,LINE-S-000989,Category,Home Appliances,Home appliance,inconsistent_category_label,warning
+DEF-092,91,LINE-S-002968,Category,Home Appliances,Home appliance,inconsistent_category_label,warning
+DEF-093,92,LINE-S-002717,Category,Groceries,Grocery,inconsistent_category_label,warning
+DEF-094,93,LINE-S-004284,Category,Home Appliances,Home appliance,inconsistent_category_label,warning
+DEF-095,94,LINE-S-004459,Category,Beauty and Personal Care,Beauty & Personal care,inconsistent_category_label,warning
+DEF-096,95,LINE-S-002446,Category,Home Appliances,Home appliance,inconsistent_category_label,warning
+DEF-097,96,LINE-S-002535,Category,Home Appliances,Home appliance,inconsistent_category_label,warning
+DEF-098,97,LINE-S-003360,Category,Electronics,electronic,inconsistent_category_label,warning
+DEF-099,98,LINE-S-000308,Category,Electronics,electronic,inconsistent_category_label,warning
+DEF-100,99,LINE-S-001853,Category,Electronics,electronic,inconsistent_category_label,warning
+DEF-101,100,LINE-S-000447,Category,Electronics,electronic,inconsistent_category_label,warning
+DEF-102,101,LINE-S-004303,Category,Home Appliances,Home appliance,inconsistent_category_label,warning
+DEF-103,221,LINE-R-000232,Original_Line_ID,LINE-S-004276,LINE-S-999999,invalid_return_reference,error
+DEF-104,276,LINE-R-000160,Original_Line_ID,LINE-S-000840,LINE-S-999999,invalid_return_reference,error
+DEF-105,303,LINE-R-000040,Original_Line_ID,LINE-S-003414,LINE-S-999999,invalid_return_reference,error
+DEF-106,349,LINE-R-000135,Original_Line_ID,LINE-S-004014,LINE-S-999999,invalid_return_reference,error
+DEF-107,356,LINE-R-000070,Original_Line_ID,LINE-S-002185,LINE-S-999999,invalid_return_reference,error
+DUP-001,,LINE-R-000159,*,Original row exists,Exact duplicate row appended,duplicate_record,error
+DUP-002,,LINE-S-003939,*,Original row exists,Exact duplicate row appended,duplicate_record,error
+DUP-003,,LINE-S-001170,*,Original row exists,Exact duplicate row appended,duplicate_record,error
+DUP-004,,LINE-S-001506,*,Original row exists,Exact duplicate row appended,duplicate_record,error
+DUP-005,,LINE-S-000313,*,Original row exists,Exact duplicate row appended,duplicate_record,error
+DUP-006,,LINE-S-001060,*,Original row exists,Exact duplicate row appended,duplicate_record,error
+DUP-007,,LINE-S-002720,*,Original row exists,Exact duplicate row appended,duplicate_record,error
+DUP-008,,LINE-S-000342,*,Original row exists,Exact duplicate row appended,duplicate_record,error
+DUP-009,,LINE-S-001544,*,Original row exists,Exact duplicate row appended,duplicate_record,error
+DUP-010,,LINE-S-002465,*,Original row exists,Exact duplicate row appended,duplicate_record,error

@@ -1,0 +1,12 @@
+{
+  "retail_sales_clean.csv": "99cd92696fa69b8c5644b98a15b9576c8d11cf94d483c219a0270e3bf359e98b",
+  "retail_sales_messy.csv": "c16237973ce0b92a8ad6fe8edd42981ee0f2282c06d4c5a590e0a354ecf6b245",
+  "retail_sales_clean.xlsx": "79b94e99a3a575b0d625e87a312ab2f60da661947f46bce44ed01feeb9a31ebf",
+  "retail_sales_messy.xlsx": "4197cdef4b8f6181d746db53da8e874ace83904f8131364b243f3b51832d6ce7",
+  "expected_metrics.json": "0a04a6b9134e17aa99a5fafcd08e24f21ab3ba29b3b91e7542e27964074b1607",
+  "defect_manifest.csv": "bd595104949e5230ae06fcb6f4446bab416bcc7a617270fd9d0b79c8584246e6",
+  "data_dictionary.md": "b5c9dd266a64502fd5cde10e84aefe6aa1a4ba95f4651e571dfbff586f6a61b0",
+  "verification_report.md": "c41aa397a6a6d0a2a369afdd31b1d89a4bbcdc1d3cdf2f6f551ea507617b01e9",
+  "README.md": "63d2729fcb4720a1c5684ddf179a96ae0652e3a4b272fbf3de8a32f07128de0c",
+  "test_financial_reference.py": "e4ecae7b5a51d8010f16ff0a7916b241cfb9b0553db6360f6566237d54254456"
+}
