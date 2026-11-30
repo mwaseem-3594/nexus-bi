@@ -5,6 +5,12 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import DATASETS_DIR, STORAGE_DIR
+from backend.app.schemas.dataset import (
+    DatasetUploadResponse,
+    DatasetListResponse,
+    DatasetDetailResponse,
+    DatasetDeleteResponse,
+)
 from backend.app.core.database import get_db
 from backend.app.services.ingestion.loader import (
     DataIngestionError,
@@ -20,7 +26,7 @@ from backend.app.services.storage.dataset_storage import (
 router = APIRouter()
 
 
-@router.post("/upload")
+@router.post("/upload", response_model=DatasetUploadResponse)
 async def upload_dataset(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -62,7 +68,7 @@ async def upload_dataset(
     finally:
         await file.close()
 
-@router.get("")
+@router.get("", response_model=DatasetListResponse)
 def list_datasets(db: Session = Depends(get_db)):
     """Return all uploaded datasets."""
 
@@ -93,7 +99,7 @@ def list_datasets(db: Session = Depends(get_db)):
         ],
     }
 
-@router.get("/{dataset_id}")
+@router.get("/{dataset_id}", response_model=DatasetDetailResponse)
 def get_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
@@ -130,7 +136,7 @@ def get_dataset(
         },
     }
 
-@router.delete("/{dataset_id}")
+@router.delete("/{dataset_id}", response_model=DatasetDeleteResponse)
 def delete_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
@@ -199,3 +205,4 @@ def delete_dataset(
         "file_deleted": file_deleted,
         "database_record_deleted": True,
     }
+

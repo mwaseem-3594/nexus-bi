@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from backend.app.core.config import DATASETS_DIR, STORAGE_DIR
 from backend.app.core.database import get_db
 from backend.app.models import Dataset
+from backend.app.schemas.analysis import DatasetAnalysisResponse
 
 from backend.app.services.pipeline.analyzer import analyze_file
 from backend.app.services.ingestion.loader import (
@@ -29,7 +30,7 @@ MAX_FILE_SIZE = 25 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
 
 
-@router.post("/analyze")
+@router.post("/analyze", response_model=DatasetAnalysisResponse)
 async def analyze_uploaded_dataset(file: UploadFile = File(...)):
     """
     Upload a CSV or Excel file and run the complete Nexus BI
@@ -104,7 +105,7 @@ async def analyze_uploaded_dataset(file: UploadFile = File(...)):
         await file.close()
 
 
-@router.post("/{dataset_id}/analyze")
+@router.post("/{dataset_id}/analyze", response_model=DatasetAnalysisResponse)
 def analyze_stored_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
@@ -164,3 +165,4 @@ def analyze_stored_dataset(
 
     except DataIngestionError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+

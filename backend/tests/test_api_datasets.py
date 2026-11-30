@@ -1,4 +1,4 @@
-
+﻿
 import pytest
 
 from fastapi.testclient import TestClient
@@ -181,17 +181,82 @@ def test_get_dataset_details(client):
     assert data["filename"] == "sample.csv"
 
 
+def _mock_successful_analysis():
+    """Return a complete successful analysis matching the API schema."""
+
+    return {
+        "status": "success",
+        "message": "Dataset analysis completed successfully.",
+        "profile": {
+            "row_count": 2,
+            "column_count": 2,
+            "duplicate_row_count": 0,
+            "columns": [
+                {
+                    "column_name": "product",
+                    "data_type": "object",
+                    "missing_count": 0,
+                    "missing_percentage": 0.0,
+                    "unique_count": 2,
+                    "top_values": [
+                        {"value": "Tea", "count": 1},
+                        {"value": "Rice", "count": 1},
+                    ],
+                },
+                {
+                    "column_name": "amount",
+                    "data_type": "int64",
+                    "missing_count": 0,
+                    "missing_percentage": 0.0,
+                    "unique_count": 2,
+                    "statistics": {
+                        "min": 10,
+                        "max": 20,
+                        "mean": 15.0,
+                        "median": 15.0,
+                        "std": 7.071,
+                    },
+                },
+            ],
+        },
+        "validation": {
+            "status": "passed",
+            "row_count": 2,
+            "error_count": 0,
+            "warning_count": 0,
+            "errors": [],
+            "warnings": [],
+        },
+        "metrics": {
+            "currency": "PKR",
+            "transaction_line_count": 2,
+            "sales_line_count": 2,
+            "return_line_count": 0,
+            "total_orders": 2,
+            "sales_gross": 30.0,
+            "sales_discount": 0.0,
+            "sales_revenue": 30.0,
+            "gross_returns": 0.0,
+            "return_discount": 0.0,
+            "net_returns": 0.0,
+            "net_revenue": 30.0,
+            "sales_cogs": 0.0,
+            "restocked_return_cost": 0.0,
+            "net_cogs": 0.0,
+            "gross_profit": 30.0,
+            "profit_margin_percentage": 100.0,
+            "average_order_value": 15.0,
+        },
+        "insights": [],
+    }
+
 def test_analyze_uploaded_dataset(client, monkeypatch):
     """Test analyzing a newly uploaded temporary dataset."""
 
     monkeypatch.setattr(
         analysis_routes,
         "analyze_file",
-        lambda file_path: {
-            "status": "success",
-            "metrics": {"net_revenue": 30},
-            "insights": [],
-        },
+        lambda file_path: _mock_successful_analysis(),
     )
 
     response = client.post(
@@ -225,11 +290,7 @@ def test_analyze_stored_dataset(client, monkeypatch):
     monkeypatch.setattr(
         analysis_routes,
         "analyze_file",
-        lambda file_path: {
-            "status": "success",
-            "metrics": {"net_revenue": 30},
-            "insights": [],
-        },
+        lambda file_path: _mock_successful_analysis(),
     )
 
     response = client.post(
@@ -314,3 +375,4 @@ def test_upload_rejects_empty_file(client):
     )
 
     assert response.status_code == 400
+
