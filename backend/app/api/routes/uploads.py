@@ -1,92 +1,201 @@
-﻿import tempfile
+﻿from backend.app.models import Dataset
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy.orm import Session
 
+from backend.app.core.config import DATASETS_DIR, STORAGE_DIR
+from backend.app.core.database import get_db
 from backend.app.services.ingestion.loader import (
-    load_dataset,
     DataIngestionError,
-    UnsupportedFileTypeError,
-    EmptyDatasetError,
+    load_dataset,
 )
+from backend.app.services.storage.dataset_storage import (
+    DatasetStorageError,
+    FileTooLargeError,
+    store_dataset,
+)
+
 
 router = APIRouter()
 
-MAX_FILE_SIZE = 25 * 1024 * 1024
-
-ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
-
 
 @router.post("/upload")
-async def upload_dataset(file: UploadFile = File(...)):
-    """Upload a CSV or Excel file and return dataset information."""
-
-    if not file.filename:
-        raise HTTPException(
-            status_code=400,
-            detail="No filename was provided.",
-        )
-
-    extension = Path(file.filename).suffix.lower()
-
-    if extension not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported file type. Upload CSV or XLSX.",
-        )
+async def upload_dataset(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """Permanently upload a CSV or Excel dataset."""
 
     try:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir) / f"uploaded_file{extension}"
+        # Save the file and its metadata.
+        dataset = await store_dataset(file, db)
 
-            file_size = 0
+        # Read column names for the API response.
+        stored_path = STORAGE_DIR / dataset.storage_path
+        dataframe = load_dataset(stored_path)
 
-            with open(temp_path, "wb") as output_file:
-                while True:
-                    chunk = await file.read(1024 * 1024)
+        return {
+            "status": "success",
+            "message": "Dataset uploaded and stored successfully.",
+            "dataset_id": dataset.dataset_id,
+            "filename": dataset.original_filename,
+            "stored_filename": dataset.stored_filename,
+            "file_size_bytes": dataset.file_size_bytes,
+            "row_count": dataset.row_count,
+            "column_count": dataset.column_count,
+            "columns": [str(column) for column in dataframe.columns],
+        }
 
-                    if not chunk:
-                        break
+    except FileTooLargeError as error:
+        raise HTTPException(
+            status_code=413,
+            detail=str(error),
+        ) from error
 
-                    file_size += len(chunk)
+    except (DatasetStorageError, DataIngestionError) as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
 
-                    if file_size > MAX_FILE_SIZE:
-                        raise HTTPException(
-                            status_code=413,
-                            detail="File too large. Maximum size is 25 MB.",
-                        )
+    finally:
+        await file.close()
 
-                    output_file.write(chunk)
+@router.get("")
+def list_datasets(db: Session = Depends(get_db)):
+    """Return all uploaded datasets."""
 
-            if file_size == 0:
+    datasets = (
+        db.query(Dataset)
+        .order_by(Dataset.uploaded_at.desc())
+        .all()
+    )
+
+    return {
+        "status": "success",
+        "total_datasets": len(datasets),
+        "datasets": [
+            {
+                "dataset_id": dataset.dataset_id,
+                "filename": dataset.original_filename,
+                "file_type": dataset.file_type,
+                "file_size_bytes": dataset.file_size_bytes,
+                "row_count": dataset.row_count,
+                "column_count": dataset.column_count,
+                "uploaded_at": (
+                    dataset.uploaded_at.isoformat()
+                    if dataset.uploaded_at
+                    else None
+                ),
+            }
+            for dataset in datasets
+        ],
+    }
+
+@router.get("/{dataset_id}")
+def get_dataset(
+    dataset_id: str,
+    db: Session = Depends(get_db),
+):
+    """Retrieve details of one uploaded dataset."""
+
+    dataset = (
+        db.query(Dataset)
+        .filter(Dataset.dataset_id == dataset_id)
+        .first()
+    )
+
+    if dataset is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset not found.",
+        )
+
+    return {
+        "status": "success",
+        "dataset": {
+            "dataset_id": dataset.dataset_id,
+            "filename": dataset.original_filename,
+            "stored_filename": dataset.stored_filename,
+            "file_type": dataset.file_type,
+            "file_size_bytes": dataset.file_size_bytes,
+            "row_count": dataset.row_count,
+            "column_count": dataset.column_count,
+            "uploaded_at": (
+                dataset.uploaded_at.isoformat()
+                if dataset.uploaded_at
+                else None
+            ),
+        },
+    }
+
+@router.delete("/{dataset_id}")
+def delete_dataset(
+    dataset_id: str,
+    db: Session = Depends(get_db),
+):
+    """Delete a stored dataset and its database metadata."""
+
+    # 1. Find the dataset in SQLite.
+    dataset = (
+        db.query(Dataset)
+        .filter(Dataset.dataset_id == dataset_id)
+        .first()
+    )
+
+    if dataset is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset not found.",
+        )
+
+    # 2. Resolve the actual file path.
+    stored_path = (STORAGE_DIR / dataset.storage_path).resolve()
+    datasets_root = DATASETS_DIR.resolve()
+
+    # 3. Make sure the file belongs to our datasets folder.
+    try:
+        stored_path.relative_to(datasets_root)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid dataset storage path.",
+        )
+
+    # 4. Delete the physical file if it exists.
+    file_deleted = False
+
+    try:
+        if stored_path.exists():
+            if not stored_path.is_file():
                 raise HTTPException(
                     status_code=400,
-                    detail="The uploaded file is empty.",
+                    detail="Stored dataset path is not a file.",
                 )
 
-            dataframe = load_dataset(str(temp_path))
+            stored_path.unlink()
+            file_deleted = True
 
-            return {
-                "status": "success",
-                "message": "Dataset uploaded and loaded successfully.",
-                "filename": Path(file.filename).name,
-                "file_size_bytes": file_size,
-                "row_count": len(dataframe),
-                "column_count": len(dataframe.columns),
-                "columns": [str(column) for column in dataframe.columns],
-            }
+        # 5. Delete the database record.
+        db.delete(dataset)
+        db.commit()
 
     except HTTPException:
         raise
 
-    except UnsupportedFileTypeError as error:
-        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete the dataset.",
+        ) from error
 
-    except EmptyDatasetError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-
-    except DataIngestionError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-
-    finally:
-        await file.close()
+    # 6. Return confirmation.
+    return {
+        "status": "success",
+        "message": "Dataset deleted successfully.",
+        "dataset_id": dataset_id,
+        "file_deleted": file_deleted,
+        "database_record_deleted": True,
+    }

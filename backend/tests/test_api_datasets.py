@@ -1,0 +1,316 @@
+
+import pytest
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from backend.app.main import app
+from backend.app.core.database import Base, get_db
+
+from backend.app.api.routes import uploads as upload_routes
+from backend.app.api.routes import analysis as analysis_routes
+
+from backend.app.services.storage import (
+    dataset_storage as storage_service,
+)
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    """Create an isolated API test environment."""
+
+    # 1. Create temporary storage directories.
+    storage_dir = tmp_path / "storage"
+    datasets_dir = storage_dir / "datasets"
+
+    datasets_dir.mkdir(parents=True)
+
+    # 2. Redirect storage service to temporary storage.
+    monkeypatch.setattr(
+        storage_service,
+        "STORAGE_DIR",
+        storage_dir,
+    )
+
+    monkeypatch.setattr(
+        storage_service,
+        "DATASETS_DIR",
+        datasets_dir,
+    )
+
+    monkeypatch.setattr(
+        storage_service,
+        "ensure_storage_directories",
+        lambda: None,
+    )
+
+    # 3. Redirect upload routes to temporary storage.
+    monkeypatch.setattr(
+        upload_routes,
+        "STORAGE_DIR",
+        storage_dir,
+    )
+
+    monkeypatch.setattr(
+        upload_routes,
+        "DATASETS_DIR",
+        datasets_dir,
+    )
+
+    # 4. Redirect analysis routes to temporary storage.
+    monkeypatch.setattr(
+        analysis_routes,
+        "STORAGE_DIR",
+        storage_dir,
+    )
+
+    monkeypatch.setattr(
+        analysis_routes,
+        "DATASETS_DIR",
+        datasets_dir,
+    )
+
+    # 5. Create a temporary SQLite database.
+    database_path = tmp_path / "test_database.db"
+
+    test_engine = create_engine(
+        f"sqlite:///{database_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+
+    Base.metadata.create_all(bind=test_engine)
+
+    TestSessionLocal = sessionmaker(
+        bind=test_engine,
+        autoflush=False,
+        autocommit=False,
+    )
+
+    # 6. Override the database dependency.
+    def override_get_db():
+        db = TestSessionLocal()
+
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    # 7. Create the API test client.
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+
+    finally:
+        # 8. Restore the original database dependency.
+        app.dependency_overrides.pop(get_db, None)
+
+        # 9. Clean up the temporary database.
+        Base.metadata.drop_all(bind=test_engine)
+        test_engine.dispose()
+
+
+def upload_sample_csv(client):
+    """Helper function to upload a small CSV file."""
+
+    return client.post(
+        "/api/v1/datasets/upload",
+        files={
+            "file": (
+                "sample.csv",
+                "product,amount\nTea,10\nRice,20\n",
+                "text/csv",
+            )
+        },
+    )
+
+
+def test_upload_dataset(client):
+    """Test permanent CSV upload."""
+
+    response = upload_sample_csv(client)
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["status"] == "success"
+    assert data["filename"] == "sample.csv"
+    assert data["row_count"] == 2
+    assert data["column_count"] == 2
+    assert data["columns"] == ["product", "amount"]
+    assert data["dataset_id"]
+
+
+def test_list_datasets(client):
+    """Test retrieving the dataset list."""
+
+    upload_response = upload_sample_csv(client)
+
+    assert upload_response.status_code == 200
+
+    response = client.get("/api/v1/datasets")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total_datasets"] == 1
+    assert len(data["datasets"]) == 1
+    assert data["datasets"][0]["filename"] == "sample.csv"
+
+
+def test_get_dataset_details(client):
+    """Test retrieving one dataset by its ID."""
+
+    upload_response = upload_sample_csv(client)
+
+    dataset_id = upload_response.json()["dataset_id"]
+
+    response = client.get(
+        f"/api/v1/datasets/{dataset_id}"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()["dataset"]
+
+    assert data["dataset_id"] == dataset_id
+    assert data["filename"] == "sample.csv"
+
+
+def test_analyze_uploaded_dataset(client, monkeypatch):
+    """Test analyzing a newly uploaded temporary dataset."""
+
+    monkeypatch.setattr(
+        analysis_routes,
+        "analyze_file",
+        lambda file_path: {
+            "status": "success",
+            "metrics": {"net_revenue": 30},
+            "insights": [],
+        },
+    )
+
+    response = client.post(
+        "/api/v1/datasets/analyze",
+        files={
+            "file": (
+                "sample.csv",
+                "product,amount\nTea,10\nRice,20\n",
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["status"] == "success"
+    assert data["metrics"]["net_revenue"] == 30
+    assert data["file_name"] == "sample.csv"
+    assert data["file_size_bytes"] > 0
+
+
+def test_analyze_stored_dataset(client, monkeypatch):
+    """Test analyzing a dataset that has already been stored."""
+
+    upload_response = upload_sample_csv(client)
+
+    dataset_id = upload_response.json()["dataset_id"]
+
+    monkeypatch.setattr(
+        analysis_routes,
+        "analyze_file",
+        lambda file_path: {
+            "status": "success",
+            "metrics": {"net_revenue": 30},
+            "insights": [],
+        },
+    )
+
+    response = client.post(
+        f"/api/v1/datasets/{dataset_id}/analyze"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["status"] == "success"
+    assert data["dataset_id"] == dataset_id
+    assert data["metrics"]["net_revenue"] == 30
+
+
+def test_delete_dataset(client):
+    """Test deleting a dataset and its physical file."""
+
+    upload_response = upload_sample_csv(client)
+
+    upload_data = upload_response.json()
+
+    dataset_id = upload_data["dataset_id"]
+    stored_filename = upload_data["stored_filename"]
+
+    stored_path = (
+        storage_service.DATASETS_DIR / stored_filename
+    )
+
+    assert stored_path.exists()
+
+    response = client.delete(
+        f"/api/v1/datasets/{dataset_id}"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["file_deleted"] is True
+    assert data["database_record_deleted"] is True
+
+    assert not stored_path.exists()
+
+    # Confirm that the database record is also deleted.
+    detail_response = client.get(
+        f"/api/v1/datasets/{dataset_id}"
+    )
+
+    assert detail_response.status_code == 404
+
+
+def test_upload_rejects_unsupported_file(client):
+    """Test that unsupported file types are rejected."""
+
+    response = client.post(
+        "/api/v1/datasets/upload",
+        files={
+            "file": (
+                "sample.txt",
+                "This is not a CSV file.",
+                "text/plain",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+
+
+def test_upload_rejects_empty_file(client):
+    """Test that empty files are rejected."""
+
+    response = client.post(
+        "/api/v1/datasets/upload",
+        files={
+            "file": (
+                "empty.csv",
+                "",
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 400

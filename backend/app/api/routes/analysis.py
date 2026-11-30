@@ -2,7 +2,18 @@
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    UploadFile,
+)
+from sqlalchemy.orm import Session
+
+from backend.app.core.config import DATASETS_DIR, STORAGE_DIR
+from backend.app.core.database import get_db
+from backend.app.models import Dataset
 
 from backend.app.services.pipeline.analyzer import analyze_file
 from backend.app.services.ingestion.loader import (
@@ -11,10 +22,10 @@ from backend.app.services.ingestion.loader import (
     EmptyDatasetError,
 )
 
+
 router = APIRouter()
 
 MAX_FILE_SIZE = 25 * 1024 * 1024
-
 ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
 
 
@@ -70,7 +81,6 @@ async def analyze_uploaded_dataset(file: UploadFile = File(...)):
 
             result = analyze_file(temp_path)
 
-            # Preserve the original uploaded filename.
             result["file_name"] = Path(file.filename).name
 
             return {
@@ -82,13 +92,75 @@ async def analyze_uploaded_dataset(file: UploadFile = File(...)):
         raise
 
     except UnsupportedFileTypeError as error:
-        raise HTTPException(status_code=400, detail=str(error))
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
     except EmptyDatasetError as error:
-        raise HTTPException(status_code=400, detail=str(error))
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
     except DataIngestionError as error:
-        raise HTTPException(status_code=400, detail=str(error))
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
     finally:
         await file.close()
+
+
+@router.post("/{dataset_id}/analyze")
+def analyze_stored_dataset(
+    dataset_id: str,
+    db: Session = Depends(get_db),
+):
+    """
+    Analyze a dataset that has already been uploaded and stored.
+    """
+
+    # 1. Find dataset metadata in SQLite.
+    dataset = (
+        db.query(Dataset)
+        .filter(Dataset.dataset_id == dataset_id)
+        .first()
+    )
+
+    if dataset is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset not found.",
+        )
+
+    # 2. Locate the stored file.
+    stored_path = (STORAGE_DIR / dataset.storage_path).resolve()
+    datasets_root = DATASETS_DIR.resolve()
+
+    # 3. Prevent paths outside the datasets storage directory.
+    try:
+        stored_path.relative_to(datasets_root)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid dataset storage path.",
+        )
+
+    # 4. Check that the file still exists.
+    if not stored_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Stored dataset file not found.",
+        )
+
+    # 5. Run the existing analytical pipeline.
+    try:
+        result = analyze_file(stored_path)
+
+        return {
+            **result,
+            "dataset_id": dataset.dataset_id,
+            "file_name": dataset.original_filename,
+        }
+
+    except UnsupportedFileTypeError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    except EmptyDatasetError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    except DataIngestionError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
