@@ -127,6 +127,10 @@ def upload_sample_csv(client):
     )
 
 
+# --------------------------------------------------
+# 1. TEST DATASET UPLOAD
+# --------------------------------------------------
+
 def test_upload_dataset(client):
     """Test permanent CSV upload."""
 
@@ -137,12 +141,19 @@ def test_upload_dataset(client):
     data = response.json()
 
     assert data["status"] == "success"
-    assert data["filename"] == "sample.csv"
-    assert data["row_count"] == 2
-    assert data["column_count"] == 2
-    assert data["columns"] == ["product", "amount"]
-    assert data["dataset_id"]
+    assert data["message"]
 
+    # Check standardized response data.
+    assert data["data"]["filename"] == "sample.csv"
+    assert data["data"]["row_count"] == 2
+    assert data["data"]["column_count"] == 2
+    assert data["data"]["columns"] == ["product", "amount"]
+    assert data["data"]["dataset_id"]
+
+
+# --------------------------------------------------
+# 2. TEST DATASET LIST
+# --------------------------------------------------
 
 def test_list_datasets(client):
     """Test retrieving the dataset list."""
@@ -157,17 +168,23 @@ def test_list_datasets(client):
 
     data = response.json()
 
-    assert data["total_datasets"] == 1
-    assert len(data["datasets"]) == 1
-    assert data["datasets"][0]["filename"] == "sample.csv"
+    assert data["status"] == "success"
+    assert data["message"]
+    assert data["data"]["total_datasets"] == 1
+    assert len(data["data"]["datasets"]) == 1
+    assert data["data"]["datasets"][0]["filename"] == "sample.csv"
 
+
+# --------------------------------------------------
+# 3. TEST DATASET DETAILS
+# --------------------------------------------------
 
 def test_get_dataset_details(client):
     """Test retrieving one dataset by its ID."""
 
     upload_response = upload_sample_csv(client)
 
-    dataset_id = upload_response.json()["dataset_id"]
+    dataset_id = upload_response.json()["data"]["dataset_id"]
 
     response = client.get(
         f"/api/v1/datasets/{dataset_id}"
@@ -175,11 +192,15 @@ def test_get_dataset_details(client):
 
     assert response.status_code == 200
 
-    data = response.json()["dataset"]
+    data = response.json()["data"]["dataset"]
 
     assert data["dataset_id"] == dataset_id
     assert data["filename"] == "sample.csv"
 
+
+# --------------------------------------------------
+# 4. MOCK ANALYSIS RESPONSE
+# --------------------------------------------------
 
 def _mock_successful_analysis():
     """Return a complete successful analysis matching the API schema."""
@@ -250,6 +271,11 @@ def _mock_successful_analysis():
         "insights": [],
     }
 
+
+# --------------------------------------------------
+# 5. TEST TEMPORARY DATASET ANALYSIS
+# --------------------------------------------------
+
 def test_analyze_uploaded_dataset(client, monkeypatch):
     """Test analyzing a newly uploaded temporary dataset."""
 
@@ -280,12 +306,16 @@ def test_analyze_uploaded_dataset(client, monkeypatch):
     assert data["file_size_bytes"] > 0
 
 
+# --------------------------------------------------
+# 6. TEST STORED DATASET ANALYSIS
+# --------------------------------------------------
+
 def test_analyze_stored_dataset(client, monkeypatch):
     """Test analyzing a dataset that has already been stored."""
 
     upload_response = upload_sample_csv(client)
 
-    dataset_id = upload_response.json()["dataset_id"]
+    dataset_id = upload_response.json()["data"]["dataset_id"]
 
     monkeypatch.setattr(
         analysis_routes,
@@ -306,12 +336,16 @@ def test_analyze_stored_dataset(client, monkeypatch):
     assert data["metrics"]["net_revenue"] == 30
 
 
+# --------------------------------------------------
+# 7. TEST DATASET DELETION
+# --------------------------------------------------
+
 def test_delete_dataset(client):
     """Test deleting a dataset and its physical file."""
 
     upload_response = upload_sample_csv(client)
 
-    upload_data = upload_response.json()
+    upload_data = upload_response.json()["data"]
 
     dataset_id = upload_data["dataset_id"]
     stored_filename = upload_data["stored_filename"]
@@ -330,8 +364,9 @@ def test_delete_dataset(client):
 
     data = response.json()
 
-    assert data["file_deleted"] is True
-    assert data["database_record_deleted"] is True
+    assert data["status"] == "success"
+    assert data["data"]["file_deleted"] is True
+    assert data["data"]["database_record_deleted"] is True
 
     assert not stored_path.exists()
 
@@ -342,6 +377,10 @@ def test_delete_dataset(client):
 
     assert detail_response.status_code == 404
 
+
+# --------------------------------------------------
+# 8. TEST UNSUPPORTED FILE UPLOAD
+# --------------------------------------------------
 
 def test_upload_rejects_unsupported_file(client):
     """Test that unsupported file types are rejected."""
@@ -360,6 +399,10 @@ def test_upload_rejects_unsupported_file(client):
     assert response.status_code == 400
 
 
+# --------------------------------------------------
+# 9. TEST EMPTY FILE UPLOAD
+# --------------------------------------------------
+
 def test_upload_rejects_empty_file(client):
     """Test that empty files are rejected."""
 
@@ -375,4 +418,3 @@ def test_upload_rejects_empty_file(client):
     )
 
     assert response.status_code == 400
-

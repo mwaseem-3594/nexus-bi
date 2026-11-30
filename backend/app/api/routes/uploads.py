@@ -1,21 +1,24 @@
-﻿from backend.app.models import Dataset
-from pathlib import Path
+﻿
+from backend.app.models import Dataset
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import DATASETS_DIR, STORAGE_DIR
+from backend.app.core.database import get_db
+
 from backend.app.schemas.dataset import (
     DatasetUploadResponse,
     DatasetListResponse,
     DatasetDetailResponse,
     DatasetDeleteResponse,
 )
-from backend.app.core.database import get_db
+
 from backend.app.services.ingestion.loader import (
     DataIngestionError,
     load_dataset,
 )
+
 from backend.app.services.storage.dataset_storage import (
     DatasetStorageError,
     FileTooLargeError,
@@ -26,7 +29,16 @@ from backend.app.services.storage.dataset_storage import (
 router = APIRouter()
 
 
-@router.post("/upload", response_model=DatasetUploadResponse)
+# --------------------------------------------------
+# 1. UPLOAD DATASET
+# --------------------------------------------------
+
+@router.post(
+    "/upload",
+    response_model=DatasetUploadResponse,
+    summary="Upload a dataset",
+    description="Permanently upload a CSV or Excel dataset.",
+)
 async def upload_dataset(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -34,23 +46,25 @@ async def upload_dataset(
     """Permanently upload a CSV or Excel dataset."""
 
     try:
-        # Save the file and its metadata.
         dataset = await store_dataset(file, db)
 
-        # Read column names for the API response.
         stored_path = STORAGE_DIR / dataset.storage_path
         dataframe = load_dataset(stored_path)
 
         return {
             "status": "success",
             "message": "Dataset uploaded and stored successfully.",
-            "dataset_id": dataset.dataset_id,
-            "filename": dataset.original_filename,
-            "stored_filename": dataset.stored_filename,
-            "file_size_bytes": dataset.file_size_bytes,
-            "row_count": dataset.row_count,
-            "column_count": dataset.column_count,
-            "columns": [str(column) for column in dataframe.columns],
+            "data": {
+                "dataset_id": dataset.dataset_id,
+                "filename": dataset.original_filename,
+                "stored_filename": dataset.stored_filename,
+                "file_size_bytes": dataset.file_size_bytes,
+                "row_count": dataset.row_count,
+                "column_count": dataset.column_count,
+                "columns": [
+                    str(column) for column in dataframe.columns
+                ],
+            },
         }
 
     except FileTooLargeError as error:
@@ -68,8 +82,20 @@ async def upload_dataset(
     finally:
         await file.close()
 
-@router.get("", response_model=DatasetListResponse)
-def list_datasets(db: Session = Depends(get_db)):
+
+# --------------------------------------------------
+# 2. LIST DATASETS
+# --------------------------------------------------
+
+@router.get(
+    "",
+    response_model=DatasetListResponse,
+    summary="List datasets",
+    description="Retrieve all uploaded datasets.",
+)
+def list_datasets(
+    db: Session = Depends(get_db),
+):
     """Return all uploaded datasets."""
 
     datasets = (
@@ -80,26 +106,39 @@ def list_datasets(db: Session = Depends(get_db)):
 
     return {
         "status": "success",
-        "total_datasets": len(datasets),
-        "datasets": [
-            {
-                "dataset_id": dataset.dataset_id,
-                "filename": dataset.original_filename,
-                "file_type": dataset.file_type,
-                "file_size_bytes": dataset.file_size_bytes,
-                "row_count": dataset.row_count,
-                "column_count": dataset.column_count,
-                "uploaded_at": (
-                    dataset.uploaded_at.isoformat()
-                    if dataset.uploaded_at
-                    else None
-                ),
-            }
-            for dataset in datasets
-        ],
+        "message": "Datasets retrieved successfully.",
+        "data": {
+            "total_datasets": len(datasets),
+            "datasets": [
+                {
+                    "dataset_id": dataset.dataset_id,
+                    "filename": dataset.original_filename,
+                    "file_type": dataset.file_type,
+                    "file_size_bytes": dataset.file_size_bytes,
+                    "row_count": dataset.row_count,
+                    "column_count": dataset.column_count,
+                    "uploaded_at": (
+                        dataset.uploaded_at.isoformat()
+                        if dataset.uploaded_at
+                        else None
+                    ),
+                }
+                for dataset in datasets
+            ],
+        },
     }
 
-@router.get("/{dataset_id}", response_model=DatasetDetailResponse)
+
+# --------------------------------------------------
+# 3. GET DATASET DETAILS
+# --------------------------------------------------
+
+@router.get(
+    "/{dataset_id}",
+    response_model=DatasetDetailResponse,
+    summary="Get dataset details",
+    description="Retrieve details of a specific uploaded dataset.",
+)
 def get_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
@@ -120,23 +159,36 @@ def get_dataset(
 
     return {
         "status": "success",
-        "dataset": {
-            "dataset_id": dataset.dataset_id,
-            "filename": dataset.original_filename,
-            "stored_filename": dataset.stored_filename,
-            "file_type": dataset.file_type,
-            "file_size_bytes": dataset.file_size_bytes,
-            "row_count": dataset.row_count,
-            "column_count": dataset.column_count,
-            "uploaded_at": (
-                dataset.uploaded_at.isoformat()
-                if dataset.uploaded_at
-                else None
-            ),
+        "message": "Dataset details retrieved successfully.",
+        "data": {
+            "dataset": {
+                "dataset_id": dataset.dataset_id,
+                "filename": dataset.original_filename,
+                "stored_filename": dataset.stored_filename,
+                "file_type": dataset.file_type,
+                "file_size_bytes": dataset.file_size_bytes,
+                "row_count": dataset.row_count,
+                "column_count": dataset.column_count,
+                "uploaded_at": (
+                    dataset.uploaded_at.isoformat()
+                    if dataset.uploaded_at
+                    else None
+                ),
+            },
         },
     }
 
-@router.delete("/{dataset_id}", response_model=DatasetDeleteResponse)
+
+# --------------------------------------------------
+# 4. DELETE DATASET
+# --------------------------------------------------
+
+@router.delete(
+    "/{dataset_id}",
+    response_model=DatasetDeleteResponse,
+    summary="Delete a dataset",
+    description="Delete a stored dataset and its database metadata.",
+)
 def delete_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
@@ -160,20 +212,22 @@ def delete_dataset(
     stored_path = (STORAGE_DIR / dataset.storage_path).resolve()
     datasets_root = DATASETS_DIR.resolve()
 
-    # 3. Make sure the file belongs to our datasets folder.
+    # 3. Ensure the file belongs to our datasets folder.
     try:
         stored_path.relative_to(datasets_root)
-    except ValueError:
+
+    except ValueError as error:
         raise HTTPException(
             status_code=400,
             detail="Invalid dataset storage path.",
-        )
+        ) from error
 
-    # 4. Delete the physical file if it exists.
+    # 4. Delete the physical file.
     file_deleted = False
 
     try:
         if stored_path.exists():
+
             if not stored_path.is_file():
                 raise HTTPException(
                     status_code=400,
@@ -192,17 +246,19 @@ def delete_dataset(
 
     except Exception as error:
         db.rollback()
+
         raise HTTPException(
             status_code=500,
             detail="Could not delete the dataset.",
         ) from error
 
-    # 6. Return confirmation.
+    # 6. Return standardized response.
     return {
         "status": "success",
         "message": "Dataset deleted successfully.",
-        "dataset_id": dataset_id,
-        "file_deleted": file_deleted,
-        "database_record_deleted": True,
+        "data": {
+            "dataset_id": dataset_id,
+            "file_deleted": file_deleted,
+            "database_record_deleted": True,
+        },
     }
-
