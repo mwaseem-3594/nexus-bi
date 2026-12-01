@@ -1,5 +1,7 @@
 
-from pathlib import Path
+import logging
+from dataclasses import dataclass
+from pathlib import PurePosixPath
 from uuid import uuid4
 
 from fastapi import UploadFile
@@ -14,6 +16,8 @@ from backend.app.models import Dataset
 from backend.app.services.ingestion.loader import load_dataset
 
 
+logger = logging.getLogger(__name__)
+
 MAX_FILE_SIZE = 25 * 1024 * 1024
 
 ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
@@ -27,20 +31,51 @@ class FileTooLargeError(DatasetStorageError):
     """Raised when an uploaded file exceeds the size limit."""
 
 
+@dataclass(frozen=True)
+class StoredDatasetResult:
+    """Contains the saved dataset and its column names."""
+
+    dataset: Dataset
+    columns: list[str]
+
+
 async def store_dataset(
     file: UploadFile,
+    organization_id: str,
     db: Session,
-) -> Dataset:
+) -> StoredDatasetResult:
     """
     Permanently save an uploaded dataset and its database metadata.
+
+    Every dataset must belong to an organization.
     """
 
-    if not file.filename:
-        raise DatasetStorageError("No filename was provided.")
+    if not organization_id:
+        raise DatasetStorageError(
+            "An organization ID is required."
+        )
 
-    # Keep only the original filename, not its directory path.
-    original_filename = Path(file.filename).name
-    extension = Path(original_filename).suffix.lower()
+    if not file.filename:
+        raise DatasetStorageError(
+            "No filename was provided."
+        )
+
+    # Normalize Windows and Linux path separators.
+    normalized_filename = file.filename.replace("\\", "/")
+    original_filename = PurePosixPath(normalized_filename).name
+
+    if not original_filename or original_filename in {".", ".."}:
+        raise DatasetStorageError(
+            "Invalid filename."
+        )
+
+    if len(original_filename) > 255:
+        raise DatasetStorageError(
+            "Filename cannot exceed 255 characters."
+        )
+
+    # Validate the file extension.
+    extension = PurePosixPath(original_filename).suffix.lower()
 
     if extension not in ALLOWED_EXTENSIONS:
         raise DatasetStorageError(
@@ -49,15 +84,17 @@ async def store_dataset(
 
     ensure_storage_directories()
 
-    # Generate a safe, unique filename.
+    # Generate a unique server-controlled filename.
     stored_filename = f"{uuid4().hex}{extension}"
     destination = DATASETS_DIR / stored_filename
 
     file_size = 0
+    committed = False
 
     try:
         # Save the uploaded file in chunks.
-        with destination.open("wb") as output_file:
+        # Exclusive creation prevents accidental overwriting.
+        with destination.open("xb") as output_file:
 
             while True:
                 chunk = await file.read(1024 * 1024)
@@ -75,16 +112,24 @@ async def store_dataset(
                 output_file.write(chunk)
 
         if file_size == 0:
-            raise DatasetStorageError("The uploaded file is empty.")
+            raise DatasetStorageError(
+                "The uploaded file is empty."
+            )
 
-        # Validate the saved file using the existing ingestion engine.
+        # Read and validate the dataset only once.
         dataframe = load_dataset(destination)
 
-        # Store a relative path so storage can be moved later.
+        # Save column names from the first read.
+        columns = [
+            str(column) for column in dataframe.columns
+        ]
+
+        # Save a relative storage path.
         relative_path = destination.relative_to(STORAGE_DIR)
 
-        # Create database metadata.
+        # Create dataset metadata.
         dataset = Dataset(
+            organization_id=organization_id,
             original_filename=original_filename,
             stored_filename=stored_filename,
             storage_path=relative_path.as_posix(),
@@ -94,17 +139,40 @@ async def store_dataset(
             column_count=len(dataframe.columns),
         )
 
+        # Add the dataset to the database transaction.
         db.add(dataset)
-        db.commit()
-        db.refresh(dataset)
+        db.flush()
 
-        return dataset
+        # Commit the database transaction.
+        db.commit()
+        committed = True
+
+        # Return metadata and columns without reading the file again.
+        return StoredDatasetResult(
+            dataset=dataset,
+            columns=columns,
+        )
 
     except Exception:
-        # Undo database changes if necessary.
-        db.rollback()
+        # Roll back database changes if the commit did not succeed.
+        if not committed:
+            try:
+                db.rollback()
 
-        # Remove the file if saving or database storage failed.
-        destination.unlink(missing_ok=True)
+            except Exception:
+                logger.exception(
+                    "Database rollback failed during dataset upload."
+                )
 
+            # Remove the physical file after a failed upload.
+            try:
+                destination.unlink(missing_ok=True)
+
+            except OSError:
+                logger.exception(
+                    "Could not remove failed dataset upload: %s",
+                    destination,
+                )
+
+        # Preserve the original exception.
         raise

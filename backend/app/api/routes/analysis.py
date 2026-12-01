@@ -11,7 +11,11 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import DATASETS_DIR, STORAGE_DIR
+from backend.app.core.config import (
+    DATASETS_DIR,
+    STORAGE_DIR,
+    DEFAULT_ORGANIZATION_ID,
+)
 from backend.app.core.database import get_db
 from backend.app.models import Dataset
 from backend.app.schemas.analysis import DatasetAnalysisResponse
@@ -30,8 +34,17 @@ MAX_FILE_SIZE = 25 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
 
 
-@router.post("/analyze", response_model=DatasetAnalysisResponse)
-async def analyze_uploaded_dataset(file: UploadFile = File(...)):
+# --------------------------------------------------
+# 1. ANALYZE A NEWLY UPLOADED DATASET
+# --------------------------------------------------
+
+@router.post(
+    "/analyze",
+    response_model=DatasetAnalysisResponse,
+)
+async def analyze_uploaded_dataset(
+    file: UploadFile = File(...),
+):
     """
     Upload a CSV or Excel file and run the complete Nexus BI
     profiling, validation, metrics, and insights pipeline.
@@ -58,6 +71,7 @@ async def analyze_uploaded_dataset(file: UploadFile = File(...)):
             file_size = 0
 
             with open(temp_path, "wb") as output_file:
+
                 while True:
                     chunk = await file.read(1024 * 1024)
 
@@ -93,31 +107,50 @@ async def analyze_uploaded_dataset(file: UploadFile = File(...)):
         raise
 
     except UnsupportedFileTypeError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
 
     except EmptyDatasetError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
 
     except DataIngestionError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
 
     finally:
         await file.close()
 
 
-@router.post("/{dataset_id}/analyze", response_model=DatasetAnalysisResponse)
+# --------------------------------------------------
+# 2. ANALYZE AN EXISTING STORED DATASET
+# --------------------------------------------------
+
+@router.post(
+    "/{dataset_id}/analyze",
+    response_model=DatasetAnalysisResponse,
+)
 def analyze_stored_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
 ):
     """
-    Analyze a dataset that has already been uploaded and stored.
+    Analyze a stored dataset belonging to the current organization.
     """
 
-    # 1. Find dataset metadata in SQLite.
+    # 1. Find the dataset within the current organization.
     dataset = (
         db.query(Dataset)
-        .filter(Dataset.dataset_id == dataset_id)
+        .filter(
+            Dataset.dataset_id == dataset_id,
+            Dataset.organization_id == DEFAULT_ORGANIZATION_ID,
+        )
         .first()
     )
 
@@ -128,17 +161,21 @@ def analyze_stored_dataset(
         )
 
     # 2. Locate the stored file.
-    stored_path = (STORAGE_DIR / dataset.storage_path).resolve()
+    stored_path = (
+        STORAGE_DIR / dataset.storage_path
+    ).resolve()
+
     datasets_root = DATASETS_DIR.resolve()
 
     # 3. Prevent paths outside the datasets storage directory.
     try:
         stored_path.relative_to(datasets_root)
-    except ValueError:
+
+    except ValueError as error:
         raise HTTPException(
             status_code=400,
             detail="Invalid dataset storage path.",
-        )
+        ) from error
 
     # 4. Check that the file still exists.
     if not stored_path.is_file():
@@ -158,11 +195,19 @@ def analyze_stored_dataset(
         }
 
     except UnsupportedFileTypeError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
 
     except EmptyDatasetError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
 
     except DataIngestionError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error

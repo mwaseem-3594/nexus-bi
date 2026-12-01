@@ -1,10 +1,17 @@
 ﻿
-from backend.app.models import Dataset
+import logging
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import DATASETS_DIR, STORAGE_DIR
+from backend.app.models import Dataset
+
+from backend.app.core.config import (
+    DATASETS_DIR,
+    STORAGE_DIR,
+    DEFAULT_ORGANIZATION_ID,
+)
+
 from backend.app.core.database import get_db
 
 from backend.app.schemas.dataset import (
@@ -16,7 +23,6 @@ from backend.app.schemas.dataset import (
 
 from backend.app.services.ingestion.loader import (
     DataIngestionError,
-    load_dataset,
 )
 
 from backend.app.services.storage.dataset_storage import (
@@ -25,6 +31,8 @@ from backend.app.services.storage.dataset_storage import (
     store_dataset,
 )
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -46,10 +54,14 @@ async def upload_dataset(
     """Permanently upload a CSV or Excel dataset."""
 
     try:
-        dataset = await store_dataset(file, db)
+        result = await store_dataset(
+            file=file,
+            organization_id=DEFAULT_ORGANIZATION_ID,
+            db=db,
+        )
 
-        stored_path = STORAGE_DIR / dataset.storage_path
-        dataframe = load_dataset(stored_path)
+        dataset = result.dataset
+        columns = result.columns
 
         return {
             "status": "success",
@@ -61,9 +73,7 @@ async def upload_dataset(
                 "file_size_bytes": dataset.file_size_bytes,
                 "row_count": dataset.row_count,
                 "column_count": dataset.column_count,
-                "columns": [
-                    str(column) for column in dataframe.columns
-                ],
+                "columns": columns,
             },
         }
 
@@ -91,15 +101,18 @@ async def upload_dataset(
     "",
     response_model=DatasetListResponse,
     summary="List datasets",
-    description="Retrieve all uploaded datasets.",
+    description="Retrieve datasets belonging to the current organization.",
 )
 def list_datasets(
     db: Session = Depends(get_db),
 ):
-    """Return all uploaded datasets."""
+    """Return datasets belonging to the development organization."""
 
     datasets = (
         db.query(Dataset)
+        .filter(
+            Dataset.organization_id == DEFAULT_ORGANIZATION_ID
+        )
         .order_by(Dataset.uploaded_at.desc())
         .all()
     )
@@ -137,17 +150,20 @@ def list_datasets(
     "/{dataset_id}",
     response_model=DatasetDetailResponse,
     summary="Get dataset details",
-    description="Retrieve details of a specific uploaded dataset.",
+    description="Retrieve details of a dataset belonging to the current organization.",
 )
 def get_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
 ):
-    """Retrieve details of one uploaded dataset."""
+    """Retrieve one dataset belonging to the development organization."""
 
     dataset = (
         db.query(Dataset)
-        .filter(Dataset.dataset_id == dataset_id)
+        .filter(
+            Dataset.dataset_id == dataset_id,
+            Dataset.organization_id == DEFAULT_ORGANIZATION_ID,
+        )
         .first()
     )
 
@@ -187,18 +203,21 @@ def get_dataset(
     "/{dataset_id}",
     response_model=DatasetDeleteResponse,
     summary="Delete a dataset",
-    description="Delete a stored dataset and its database metadata.",
+    description="Delete a dataset belonging to the current organization.",
 )
 def delete_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
 ):
-    """Delete a stored dataset and its database metadata."""
+    """Safely delete a dataset belonging to the development organization."""
 
-    # 1. Find the dataset in SQLite.
+    # Find the dataset within the current organization.
     dataset = (
         db.query(Dataset)
-        .filter(Dataset.dataset_id == dataset_id)
+        .filter(
+            Dataset.dataset_id == dataset_id,
+            Dataset.organization_id == DEFAULT_ORGANIZATION_ID,
+        )
         .first()
     )
 
@@ -208,11 +227,11 @@ def delete_dataset(
             detail="Dataset not found.",
         )
 
-    # 2. Resolve the actual file path.
+    # Resolve the physical file path.
     stored_path = (STORAGE_DIR / dataset.storage_path).resolve()
     datasets_root = DATASETS_DIR.resolve()
 
-    # 3. Ensure the file belongs to our datasets folder.
+    # Ensure the file belongs to our datasets directory.
     try:
         stored_path.relative_to(datasets_root)
 
@@ -222,40 +241,49 @@ def delete_dataset(
             detail="Invalid dataset storage path.",
         ) from error
 
-    # 4. Delete the physical file.
-    file_deleted = False
+    # Reject unexpected filesystem objects.
+    if stored_path.exists() and not stored_path.is_file():
+        raise HTTPException(
+            status_code=400,
+            detail="Stored dataset path is not a file.",
+        )
 
+    # First delete the database record.
     try:
-        if stored_path.exists():
-
-            if not stored_path.is_file():
-                raise HTTPException(
-                    status_code=400,
-                    detail="Stored dataset path is not a file.",
-                )
-
-            stored_path.unlink()
-            file_deleted = True
-
-        # 5. Delete the database record.
         db.delete(dataset)
         db.commit()
 
-    except HTTPException:
-        raise
-
     except Exception as error:
         db.rollback()
+
+        logger.exception(
+            "Database deletion failed for dataset %s.",
+            dataset_id,
+        )
 
         raise HTTPException(
             status_code=500,
             detail="Could not delete the dataset.",
         ) from error
 
-    # 6. Return standardized response.
+    # Then attempt to delete the physical file.
+    file_deleted = False
+
+    try:
+        if stored_path.exists():
+            stored_path.unlink()
+            file_deleted = True
+
+    except OSError:
+        logger.exception(
+            "Dataset record %s was deleted, but its file remains at %s.",
+            dataset_id,
+            stored_path,
+        )
+
     return {
         "status": "success",
-        "message": "Dataset deleted successfully.",
+        "message": "Dataset deletion completed.",
         "data": {
             "dataset_id": dataset_id,
             "file_deleted": file_deleted,

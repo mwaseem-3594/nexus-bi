@@ -1,4 +1,5 @@
-﻿import os
+﻿
+import os
 from pathlib import Path
 
 
@@ -7,7 +8,21 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
-# Storage directory.
+# --------------------------------------------------
+# DEVELOPMENT ORGANIZATION
+# --------------------------------------------------
+
+# Default organization for local development.
+# Authentication will determine the organization in a future stage.
+DEFAULT_ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001"
+
+DEFAULT_ORGANIZATION_NAME = "Nexus BI Development"
+
+
+# --------------------------------------------------
+# STORAGE CONFIGURATION
+# --------------------------------------------------
+
 # Can be overridden using the NEXUS_BI_STORAGE_DIR environment variable.
 _storage_setting = os.getenv("NEXUS_BI_STORAGE_DIR")
 

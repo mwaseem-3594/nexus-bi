@@ -1,12 +1,16 @@
 ﻿
 import pytest
 
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.main import app
 from backend.app.core.database import Base, get_db
+
+from backend.app.models import Dataset, Organization
 
 from backend.app.api.routes import uploads as upload_routes
 from backend.app.api.routes import analysis as analysis_routes
@@ -15,6 +19,10 @@ from backend.app.services.storage import (
     dataset_storage as storage_service,
 )
 
+
+# --------------------------------------------------
+# TEST DATABASE AND API CLIENT
+# --------------------------------------------------
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
@@ -112,6 +120,10 @@ def client(tmp_path, monkeypatch):
         test_engine.dispose()
 
 
+# --------------------------------------------------
+# HELPER: UPLOAD SAMPLE CSV
+# --------------------------------------------------
+
 def upload_sample_csv(client):
     """Helper function to upload a small CSV file."""
 
@@ -125,6 +137,69 @@ def upload_sample_csv(client):
             )
         },
     )
+
+
+# --------------------------------------------------
+# HELPER: MOVE DATASET TO ANOTHER ORGANIZATION
+# --------------------------------------------------
+
+def move_dataset_to_another_organization(
+    tmp_path,
+    dataset_id,
+):
+    """
+    Move a dataset to a second organization for isolation testing.
+
+    This modifies only the temporary test database.
+    """
+
+    database_path = tmp_path / "test_database.db"
+
+    test_engine = create_engine(
+        f"sqlite:///{database_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+
+    TestSessionLocal = sessionmaker(
+        bind=test_engine,
+        autoflush=False,
+        autocommit=False,
+    )
+
+    second_organization_id = (
+        "00000000-0000-4000-8000-000000000002"
+    )
+
+    try:
+        with TestSessionLocal() as db:
+
+            # 1. Create another organization.
+            second_organization = Organization(
+                organization_id=second_organization_id,
+                name="Second Test Organization",
+            )
+
+            db.add(second_organization)
+            db.flush()
+
+            # 2. Find the uploaded dataset.
+            dataset = (
+                db.query(Dataset)
+                .filter(
+                    Dataset.dataset_id == dataset_id
+                )
+                .first()
+            )
+
+            assert dataset is not None
+
+            # 3. Change dataset ownership.
+            dataset.organization_id = second_organization_id
+
+            db.commit()
+
+    finally:
+        test_engine.dispose()
 
 
 # --------------------------------------------------
@@ -143,7 +218,6 @@ def test_upload_dataset(client):
     assert data["status"] == "success"
     assert data["message"]
 
-    # Check standardized response data.
     assert data["data"]["filename"] == "sample.csv"
     assert data["data"]["row_count"] == 2
     assert data["data"]["column_count"] == 2
@@ -418,3 +492,209 @@ def test_upload_rejects_empty_file(client):
     )
 
     assert response.status_code == 400
+
+
+# --------------------------------------------------
+# 10. TEST CROSS-ORGANIZATION DATASET ISOLATION
+# --------------------------------------------------
+
+def test_cross_organization_dataset_isolation(
+    client,
+    tmp_path,
+):
+    """
+    Verify that the development organization cannot access
+    another organization's dataset.
+    """
+
+    # 1. Upload a dataset under the default organization.
+    upload_response = upload_sample_csv(client)
+
+    assert upload_response.status_code == 200
+
+    upload_data = upload_response.json()["data"]
+
+    dataset_id = upload_data["dataset_id"]
+    stored_filename = upload_data["stored_filename"]
+
+    stored_path = (
+        storage_service.DATASETS_DIR / stored_filename
+    )
+
+    assert stored_path.exists()
+
+    # 2. Move the dataset to another organization.
+    move_dataset_to_another_organization(
+        tmp_path=tmp_path,
+        dataset_id=dataset_id,
+    )
+
+    # 3. The development organization must not see this dataset.
+    list_response = client.get(
+        "/api/v1/datasets"
+    )
+
+    assert list_response.status_code == 200
+
+    list_data = list_response.json()["data"]
+
+    assert list_data["total_datasets"] == 0
+    assert len(list_data["datasets"]) == 0
+
+    # 4. It must not retrieve the dataset details.
+    detail_response = client.get(
+        f"/api/v1/datasets/{dataset_id}"
+    )
+
+    assert detail_response.status_code == 404
+
+    # 5. It must not analyze the dataset.
+    analysis_response = client.post(
+        f"/api/v1/datasets/{dataset_id}/analyze"
+    )
+
+    assert analysis_response.status_code == 404
+
+    # 6. It must not delete the dataset.
+    delete_response = client.delete(
+        f"/api/v1/datasets/{dataset_id}"
+    )
+
+    assert delete_response.status_code == 404
+
+    # 7. The physical file must remain untouched.
+    assert stored_path.exists()
+
+
+# --------------------------------------------------
+# 11. TEST DATABASE DELETION FAILURE
+# --------------------------------------------------
+
+def test_delete_dataset_database_failure_preserves_file(
+    client,
+    monkeypatch,
+):
+    """
+    Verify that a database deletion failure does not
+    remove the physical dataset file.
+    """
+
+    # 1. Upload a dataset.
+    upload_response = upload_sample_csv(client)
+
+    assert upload_response.status_code == 200
+
+    upload_data = upload_response.json()["data"]
+
+    dataset_id = upload_data["dataset_id"]
+    stored_filename = upload_data["stored_filename"]
+
+    stored_path = (
+        storage_service.DATASETS_DIR / stored_filename
+    )
+
+    assert stored_path.exists()
+
+    # 2. Simulate a database commit failure.
+    def fail_commit(self):
+        raise RuntimeError("Simulated database failure.")
+
+    monkeypatch.setattr(
+        Session,
+        "commit",
+        fail_commit,
+    )
+
+    # 3. Attempt deletion.
+    response = client.delete(
+        f"/api/v1/datasets/{dataset_id}"
+    )
+
+    # 4. The API must return HTTP 500.
+    assert response.status_code == 500
+
+    # 5. The physical file must remain.
+    assert stored_path.exists()
+
+    # 6. The database record must remain after rollback.
+    detail_response = client.get(
+        f"/api/v1/datasets/{dataset_id}"
+    )
+
+    assert detail_response.status_code == 200
+
+
+# --------------------------------------------------
+# 12. TEST PHYSICAL FILE DELETION FAILURE
+# --------------------------------------------------
+
+def test_delete_dataset_file_failure_logs_error(
+    client,
+    monkeypatch,
+    caplog,
+):
+    """
+    Verify that a physical file deletion failure is
+    logged and reported without restoring the DB record.
+    """
+
+    # 1. Upload a dataset.
+    upload_response = upload_sample_csv(client)
+
+    assert upload_response.status_code == 200
+
+    upload_data = upload_response.json()["data"]
+
+    dataset_id = upload_data["dataset_id"]
+    stored_filename = upload_data["stored_filename"]
+
+    stored_path = (
+        storage_service.DATASETS_DIR / stored_filename
+    )
+
+    assert stored_path.exists()
+
+    # 2. Preserve the original Path.unlink method.
+    original_unlink = Path.unlink
+
+    # 3. Simulate a permission error for this file only.
+    def fail_file_deletion(self, *args, **kwargs):
+
+        if self.resolve() == stored_path.resolve():
+            raise PermissionError(
+                "Simulated file deletion failure."
+            )
+
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        Path,
+        "unlink",
+        fail_file_deletion,
+    )
+
+    # 4. Attempt deletion.
+    response = client.delete(
+        f"/api/v1/datasets/{dataset_id}"
+    )
+
+    # 5. Database deletion should succeed.
+    assert response.status_code == 200
+
+    data = response.json()["data"]
+
+    assert data["database_record_deleted"] is True
+    assert data["file_deleted"] is False
+
+    # 6. The physical file should still exist.
+    assert stored_path.exists()
+
+    # 7. The database record should no longer exist.
+    detail_response = client.get(
+        f"/api/v1/datasets/{dataset_id}"
+    )
+
+    assert detail_response.status_code == 404
+
+    # 8. The failure must be logged.
+    assert "file remains" in caplog.text

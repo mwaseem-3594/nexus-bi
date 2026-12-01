@@ -36,3 +36,10 @@ dist/
 
 # Logs
 *.log
+# Local databases and uploaded datasets
+storage/*.db
+storage/*.db-*
+storage/datasets/
+
+# Review archives
+*_review.zip

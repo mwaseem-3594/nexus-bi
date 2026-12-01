@@ -1,8 +1,9 @@
-﻿from datetime import datetime, timezone
+﻿
+from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Integer, String
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.database import Base
 
@@ -18,6 +19,13 @@ class Dataset(Base):
         String(36),
         primary_key=True,
         default=lambda: str(uuid4()),
+    )
+
+    organization_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("organizations.organization_id"),
+        nullable=False,
+        index=True,
     )
 
     original_filename: Mapped[str] = mapped_column(
@@ -60,4 +68,9 @@ class Dataset(Base):
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
+    )
+
+    organization: Mapped["Organization"] = relationship(
+        "Organization",
+        back_populates="datasets",
     )
