@@ -1,4 +1,5 @@
-﻿import pytest
+﻿
+import pytest
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -49,11 +50,16 @@ def client(tmp_path, monkeypatch):
 
     Base.metadata.create_all(bind=test_engine)
 
+    # Create a session factory for the test database.
     TestSessionLocal = sessionmaker(
         bind=test_engine,
         autoflush=False,
         autocommit=False,
     )
+
+    # Make the test database session factory accessible
+    # to authentication tests.
+    app.state.test_session_local = TestSessionLocal
 
     # Override the database dependency.
     def override_get_db():
@@ -68,7 +74,15 @@ def client(tmp_path, monkeypatch):
     try:
         with TestClient(app) as test_client:
             yield test_client
+
     finally:
+        # Remove the database dependency override.
         app.dependency_overrides.pop(get_db, None)
+
+        # Remove the test session factory from application state.
+        if hasattr(app.state, "test_session_local"):
+            delattr(app.state, "test_session_local")
+
+        # Clean up the temporary database.
         Base.metadata.drop_all(bind=test_engine)
         test_engine.dispose()
