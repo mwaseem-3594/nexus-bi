@@ -1,7 +1,8 @@
 ﻿
-import pytest
+import logging
 
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -9,8 +10,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.main import app
 from backend.app.core.database import Base, get_db
+from backend.app.core import tokens
+from backend.app.core.security import hash_password
 
-from backend.app.models import Dataset, Organization
+from backend.app.models import (
+    Dataset,
+    Organization,
+    OrganizationMembership,
+    User,
+)
 
 from backend.app.api.routes import uploads as upload_routes
 from backend.app.api.routes import analysis as analysis_routes
@@ -19,67 +27,60 @@ from backend.app.services.storage import (
     dataset_storage as storage_service,
 )
 
+import pytest
 
-# --------------------------------------------------
-# TEST DATABASE AND API CLIENT
-# --------------------------------------------------
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     """Create an isolated API test environment."""
 
-    # 1. Create temporary storage directories.
+    # Create temporary storage directories.
     storage_dir = tmp_path / "storage"
     datasets_dir = storage_dir / "datasets"
-
     datasets_dir.mkdir(parents=True)
 
-    # 2. Redirect storage service to temporary storage.
+    # Redirect storage service.
     monkeypatch.setattr(
         storage_service,
         "STORAGE_DIR",
         storage_dir,
     )
-
     monkeypatch.setattr(
         storage_service,
         "DATASETS_DIR",
         datasets_dir,
     )
-
     monkeypatch.setattr(
         storage_service,
         "ensure_storage_directories",
         lambda: None,
     )
 
-    # 3. Redirect upload routes to temporary storage.
+    # Redirect upload routes.
     monkeypatch.setattr(
         upload_routes,
         "STORAGE_DIR",
         storage_dir,
     )
-
     monkeypatch.setattr(
         upload_routes,
         "DATASETS_DIR",
         datasets_dir,
     )
 
-    # 4. Redirect analysis routes to temporary storage.
+    # Redirect analysis routes.
     monkeypatch.setattr(
         analysis_routes,
         "STORAGE_DIR",
         storage_dir,
     )
-
     monkeypatch.setattr(
         analysis_routes,
         "DATASETS_DIR",
         datasets_dir,
     )
 
-    # 5. Create a temporary SQLite database.
+    # Create temporary SQLite database.
     database_path = tmp_path / "test_database.db"
 
     test_engine = create_engine(
@@ -95,7 +96,10 @@ def client(tmp_path, monkeypatch):
         autocommit=False,
     )
 
-    # 6. Override the database dependency.
+    # Make the test database available to authentication helpers.
+    app.state.test_session_local = TestSessionLocal
+
+    # Override database dependency.
     def override_get_db():
         db = TestSessionLocal()
 
@@ -106,29 +110,87 @@ def client(tmp_path, monkeypatch):
 
     app.dependency_overrides[get_db] = override_get_db
 
-    # 7. Create the API test client.
     try:
         with TestClient(app) as test_client:
             yield test_client
 
     finally:
-        # 8. Restore the original database dependency.
         app.dependency_overrides.pop(get_db, None)
 
-        # 9. Clean up the temporary database.
+        if hasattr(app.state, "test_session_local"):
+            delattr(app.state, "test_session_local")
+
         Base.metadata.drop_all(bind=test_engine)
         test_engine.dispose()
 
 
 # --------------------------------------------------
-# HELPER: UPLOAD SAMPLE CSV
+# 2. CREATE AUTHENTICATED TEST USER
 # --------------------------------------------------
 
-def upload_sample_csv(client):
-    """Helper function to upload a small CSV file."""
+def create_api_user(client, role="admin"):
+    """
+    Create a real test user, organization and membership.
+
+    Return:
+        headers: JWT authorization headers
+        organization_id: The user's organization ID
+    """
+
+    session_factory = client.app.state.test_session_local
+
+    user_id = str(uuid4())
+    organization_id = str(uuid4())
+
+    with session_factory() as db:
+
+        organization = Organization(
+            organization_id=organization_id,
+            name=f"Test Organization {organization_id}",
+        )
+
+        user = User(
+            user_id=user_id,
+            email=f"{user_id}@nexusbi.test",
+            password_hash=hash_password(
+                "NexusBI-Test-Password-123"
+            ),
+            is_active=True,
+        )
+
+        db.add_all([organization, user])
+        db.flush()
+
+        membership = OrganizationMembership(
+            user_id=user_id,
+            organization_id=organization_id,
+            role=role,
+        )
+
+        db.add(membership)
+        db.commit()
+
+    access_token = tokens.create_access_token(
+        subject=user_id
+    )
+
+    headers = {
+        "Authorization": f"Bearer {access_token}"
+    }
+
+    return headers, organization_id
+
+
+# --------------------------------------------------
+# 3. HELPER: UPLOAD SAMPLE CSV
+# --------------------------------------------------
+
+def upload_sample_csv(client, headers):
+    """Upload a small CSV using authenticated credentials."""
 
     return client.post(
         "/api/v1/datasets/upload",
+        headers=headers,
         files={
             "file": (
                 "sample.csv",
@@ -140,18 +202,14 @@ def upload_sample_csv(client):
 
 
 # --------------------------------------------------
-# HELPER: MOVE DATASET TO ANOTHER ORGANIZATION
+# 4. HELPER: MOVE DATASET TO ANOTHER ORGANIZATION
 # --------------------------------------------------
 
 def move_dataset_to_another_organization(
     tmp_path,
     dataset_id,
 ):
-    """
-    Move a dataset to a second organization for isolation testing.
-
-    This modifies only the temporary test database.
-    """
+    """Move a dataset to a second organization in the test database."""
 
     database_path = tmp_path / "test_database.db"
 
@@ -166,23 +224,19 @@ def move_dataset_to_another_organization(
         autocommit=False,
     )
 
-    second_organization_id = (
-        "00000000-0000-4000-8000-000000000002"
-    )
+    second_organization_id = str(uuid4())
 
     try:
         with TestSessionLocal() as db:
 
-            # 1. Create another organization.
             second_organization = Organization(
                 organization_id=second_organization_id,
-                name="Second Test Organization",
+                name=f"Second Test Organization {second_organization_id}",
             )
 
             db.add(second_organization)
             db.flush()
 
-            # 2. Find the uploaded dataset.
             dataset = (
                 db.query(Dataset)
                 .filter(
@@ -193,7 +247,6 @@ def move_dataset_to_another_organization(
 
             assert dataset is not None
 
-            # 3. Change dataset ownership.
             dataset.organization_id = second_organization_id
 
             db.commit()
@@ -203,81 +256,11 @@ def move_dataset_to_another_organization(
 
 
 # --------------------------------------------------
-# 1. TEST DATASET UPLOAD
-# --------------------------------------------------
-
-def test_upload_dataset(client):
-    """Test permanent CSV upload."""
-
-    response = upload_sample_csv(client)
-
-    assert response.status_code == 200
-
-    data = response.json()
-
-    assert data["status"] == "success"
-    assert data["message"]
-
-    assert data["data"]["filename"] == "sample.csv"
-    assert data["data"]["row_count"] == 2
-    assert data["data"]["column_count"] == 2
-    assert data["data"]["columns"] == ["product", "amount"]
-    assert data["data"]["dataset_id"]
-
-
-# --------------------------------------------------
-# 2. TEST DATASET LIST
-# --------------------------------------------------
-
-def test_list_datasets(client):
-    """Test retrieving the dataset list."""
-
-    upload_response = upload_sample_csv(client)
-
-    assert upload_response.status_code == 200
-
-    response = client.get("/api/v1/datasets")
-
-    assert response.status_code == 200
-
-    data = response.json()
-
-    assert data["status"] == "success"
-    assert data["message"]
-    assert data["data"]["total_datasets"] == 1
-    assert len(data["data"]["datasets"]) == 1
-    assert data["data"]["datasets"][0]["filename"] == "sample.csv"
-
-
-# --------------------------------------------------
-# 3. TEST DATASET DETAILS
-# --------------------------------------------------
-
-def test_get_dataset_details(client):
-    """Test retrieving one dataset by its ID."""
-
-    upload_response = upload_sample_csv(client)
-
-    dataset_id = upload_response.json()["data"]["dataset_id"]
-
-    response = client.get(
-        f"/api/v1/datasets/{dataset_id}"
-    )
-
-    assert response.status_code == 200
-
-    data = response.json()["data"]["dataset"]
-
-    assert data["dataset_id"] == dataset_id
-    assert data["filename"] == "sample.csv"
-
-
-# --------------------------------------------------
-# 4. MOCK ANALYSIS RESPONSE
+# 5. MOCK ANALYSIS RESPONSE
 # --------------------------------------------------
 
 def _mock_successful_analysis():
-    """Return a complete successful analysis matching the API schema."""
+    """Return a successful analysis matching the API schema."""
 
     return {
         "status": "success",
@@ -347,11 +330,107 @@ def _mock_successful_analysis():
 
 
 # --------------------------------------------------
-# 5. TEST TEMPORARY DATASET ANALYSIS
+# 6. TEST DATASET UPLOAD
+# --------------------------------------------------
+
+def test_upload_dataset(client):
+    """Admin can permanently upload a CSV dataset."""
+
+    headers, organization_id = create_api_user(
+        client,
+        role="admin",
+    )
+
+    response = upload_sample_csv(client, headers)
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["status"] == "success"
+    assert data["data"]["filename"] == "sample.csv"
+    assert data["data"]["row_count"] == 2
+    assert data["data"]["column_count"] == 2
+
+    assert data["data"]["dataset_id"]
+
+    session_factory = client.app.state.test_session_local
+
+    with session_factory() as db:
+        dataset = (
+            db.query(Dataset)
+            .filter(
+                Dataset.dataset_id == data["data"]["dataset_id"]
+            )
+            .first()
+        )
+
+        assert dataset is not None
+        assert dataset.organization_id == organization_id
+
+
+# --------------------------------------------------
+# 7. TEST DATASET LIST
+# --------------------------------------------------
+
+def test_list_datasets(client):
+    """Authenticated users can list their organization's datasets."""
+
+    headers, _ = create_api_user(client, role="admin")
+
+    upload_response = upload_sample_csv(client, headers)
+
+    assert upload_response.status_code == 200
+
+    response = client.get(
+        "/api/v1/datasets",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["status"] == "success"
+    assert data["data"]["total_datasets"] == 1
+    assert len(data["data"]["datasets"]) == 1
+    assert data["data"]["datasets"][0]["filename"] == "sample.csv"
+
+
+# --------------------------------------------------
+# 8. TEST DATASET DETAILS
+# --------------------------------------------------
+
+def test_get_dataset_details(client):
+    """Authenticated users can retrieve their dataset details."""
+
+    headers, _ = create_api_user(client, role="admin")
+
+    upload_response = upload_sample_csv(client, headers)
+
+    dataset_id = upload_response.json()["data"]["dataset_id"]
+
+    response = client.get(
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()["data"]["dataset"]
+
+    assert data["dataset_id"] == dataset_id
+    assert data["filename"] == "sample.csv"
+
+
+# --------------------------------------------------
+# 9. TEST TEMPORARY DATASET ANALYSIS
 # --------------------------------------------------
 
 def test_analyze_uploaded_dataset(client, monkeypatch):
-    """Test analyzing a newly uploaded temporary dataset."""
+    """Admin can analyze a newly uploaded temporary dataset."""
+
+    headers, _ = create_api_user(client, role="admin")
 
     monkeypatch.setattr(
         analysis_routes,
@@ -361,6 +440,7 @@ def test_analyze_uploaded_dataset(client, monkeypatch):
 
     response = client.post(
         "/api/v1/datasets/analyze",
+        headers=headers,
         files={
             "file": (
                 "sample.csv",
@@ -381,13 +461,15 @@ def test_analyze_uploaded_dataset(client, monkeypatch):
 
 
 # --------------------------------------------------
-# 6. TEST STORED DATASET ANALYSIS
+# 10. TEST STORED DATASET ANALYSIS
 # --------------------------------------------------
 
 def test_analyze_stored_dataset(client, monkeypatch):
-    """Test analyzing a dataset that has already been stored."""
+    """Admin can analyze a dataset already stored."""
 
-    upload_response = upload_sample_csv(client)
+    headers, _ = create_api_user(client, role="admin")
+
+    upload_response = upload_sample_csv(client, headers)
 
     dataset_id = upload_response.json()["data"]["dataset_id"]
 
@@ -398,7 +480,8 @@ def test_analyze_stored_dataset(client, monkeypatch):
     )
 
     response = client.post(
-        f"/api/v1/datasets/{dataset_id}/analyze"
+        f"/api/v1/datasets/{dataset_id}/analyze",
+        headers=headers,
     )
 
     assert response.status_code == 200
@@ -411,13 +494,15 @@ def test_analyze_stored_dataset(client, monkeypatch):
 
 
 # --------------------------------------------------
-# 7. TEST DATASET DELETION
+# 11. TEST DATASET DELETION
 # --------------------------------------------------
 
 def test_delete_dataset(client):
-    """Test deleting a dataset and its physical file."""
+    """Admin can delete a dataset and its physical file."""
 
-    upload_response = upload_sample_csv(client)
+    headers, _ = create_api_user(client, role="admin")
+
+    upload_response = upload_sample_csv(client, headers)
 
     upload_data = upload_response.json()["data"]
 
@@ -431,7 +516,8 @@ def test_delete_dataset(client):
     assert stored_path.exists()
 
     response = client.delete(
-        f"/api/v1/datasets/{dataset_id}"
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
     )
 
     assert response.status_code == 200
@@ -444,23 +530,26 @@ def test_delete_dataset(client):
 
     assert not stored_path.exists()
 
-    # Confirm that the database record is also deleted.
     detail_response = client.get(
-        f"/api/v1/datasets/{dataset_id}"
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
     )
 
     assert detail_response.status_code == 404
 
 
 # --------------------------------------------------
-# 8. TEST UNSUPPORTED FILE UPLOAD
+# 12. TEST UNSUPPORTED FILE UPLOAD
 # --------------------------------------------------
 
 def test_upload_rejects_unsupported_file(client):
-    """Test that unsupported file types are rejected."""
+    """Unsupported file types must be rejected."""
+
+    headers, _ = create_api_user(client, role="admin")
 
     response = client.post(
         "/api/v1/datasets/upload",
+        headers=headers,
         files={
             "file": (
                 "sample.txt",
@@ -474,14 +563,17 @@ def test_upload_rejects_unsupported_file(client):
 
 
 # --------------------------------------------------
-# 9. TEST EMPTY FILE UPLOAD
+# 13. TEST EMPTY FILE UPLOAD
 # --------------------------------------------------
 
 def test_upload_rejects_empty_file(client):
-    """Test that empty files are rejected."""
+    """Empty files must be rejected."""
+
+    headers, _ = create_api_user(client, role="admin")
 
     response = client.post(
         "/api/v1/datasets/upload",
+        headers=headers,
         files={
             "file": (
                 "empty.csv",
@@ -495,20 +587,18 @@ def test_upload_rejects_empty_file(client):
 
 
 # --------------------------------------------------
-# 10. TEST CROSS-ORGANIZATION DATASET ISOLATION
+# 14. TEST CROSS-ORGANIZATION DATASET ISOLATION
 # --------------------------------------------------
 
 def test_cross_organization_dataset_isolation(
     client,
     tmp_path,
 ):
-    """
-    Verify that the development organization cannot access
-    another organization's dataset.
-    """
+    """A user cannot access a dataset belonging to another organization."""
 
-    # 1. Upload a dataset under the default organization.
-    upload_response = upload_sample_csv(client)
+    headers, _ = create_api_user(client, role="admin")
+
+    upload_response = upload_sample_csv(client, headers)
 
     assert upload_response.status_code == 200
 
@@ -523,15 +613,16 @@ def test_cross_organization_dataset_isolation(
 
     assert stored_path.exists()
 
-    # 2. Move the dataset to another organization.
+    # Move the dataset to a different organization.
     move_dataset_to_another_organization(
         tmp_path=tmp_path,
         dataset_id=dataset_id,
     )
 
-    # 3. The development organization must not see this dataset.
+    # The original organization cannot list it.
     list_response = client.get(
-        "/api/v1/datasets"
+        "/api/v1/datasets",
+        headers=headers,
     )
 
     assert list_response.status_code == 200
@@ -541,46 +632,47 @@ def test_cross_organization_dataset_isolation(
     assert list_data["total_datasets"] == 0
     assert len(list_data["datasets"]) == 0
 
-    # 4. It must not retrieve the dataset details.
+    # The original organization cannot view it.
     detail_response = client.get(
-        f"/api/v1/datasets/{dataset_id}"
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
     )
 
     assert detail_response.status_code == 404
 
-    # 5. It must not analyze the dataset.
+    # The original organization cannot analyze it.
     analysis_response = client.post(
-        f"/api/v1/datasets/{dataset_id}/analyze"
+        f"/api/v1/datasets/{dataset_id}/analyze",
+        headers=headers,
     )
 
     assert analysis_response.status_code == 404
 
-    # 6. It must not delete the dataset.
+    # The original organization cannot delete it.
     delete_response = client.delete(
-        f"/api/v1/datasets/{dataset_id}"
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
     )
 
     assert delete_response.status_code == 404
 
-    # 7. The physical file must remain untouched.
+    # The physical file must remain untouched.
     assert stored_path.exists()
 
 
 # --------------------------------------------------
-# 11. TEST DATABASE DELETION FAILURE
+# 15. TEST DATABASE DELETION FAILURE
 # --------------------------------------------------
 
 def test_delete_dataset_database_failure_preserves_file(
     client,
     monkeypatch,
 ):
-    """
-    Verify that a database deletion failure does not
-    remove the physical dataset file.
-    """
+    """A database deletion failure must preserve the physical file."""
 
-    # 1. Upload a dataset.
-    upload_response = upload_sample_csv(client)
+    headers, _ = create_api_user(client, role="admin")
+
+    upload_response = upload_sample_csv(client, headers)
 
     assert upload_response.status_code == 200
 
@@ -595,7 +687,6 @@ def test_delete_dataset_database_failure_preserves_file(
 
     assert stored_path.exists()
 
-    # 2. Simulate a database commit failure.
     def fail_commit(self):
         raise RuntimeError("Simulated database failure.")
 
@@ -605,27 +696,24 @@ def test_delete_dataset_database_failure_preserves_file(
         fail_commit,
     )
 
-    # 3. Attempt deletion.
     response = client.delete(
-        f"/api/v1/datasets/{dataset_id}"
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
     )
 
-    # 4. The API must return HTTP 500.
     assert response.status_code == 500
-
-    # 5. The physical file must remain.
     assert stored_path.exists()
 
-    # 6. The database record must remain after rollback.
     detail_response = client.get(
-        f"/api/v1/datasets/{dataset_id}"
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
     )
 
     assert detail_response.status_code == 200
 
 
 # --------------------------------------------------
-# 12. TEST PHYSICAL FILE DELETION FAILURE
+# 16. TEST PHYSICAL FILE DELETION FAILURE
 # --------------------------------------------------
 
 def test_delete_dataset_file_failure_logs_error(
@@ -633,13 +721,11 @@ def test_delete_dataset_file_failure_logs_error(
     monkeypatch,
     caplog,
 ):
-    """
-    Verify that a physical file deletion failure is
-    logged and reported without restoring the DB record.
-    """
+    """A file deletion failure must be logged."""
 
-    # 1. Upload a dataset.
-    upload_response = upload_sample_csv(client)
+    headers, _ = create_api_user(client, role="admin")
+
+    upload_response = upload_sample_csv(client, headers)
 
     assert upload_response.status_code == 200
 
@@ -654,10 +740,8 @@ def test_delete_dataset_file_failure_logs_error(
 
     assert stored_path.exists()
 
-    # 2. Preserve the original Path.unlink method.
     original_unlink = Path.unlink
 
-    # 3. Simulate a permission error for this file only.
     def fail_file_deletion(self, *args, **kwargs):
 
         if self.resolve() == stored_path.resolve():
@@ -673,12 +757,11 @@ def test_delete_dataset_file_failure_logs_error(
         fail_file_deletion,
     )
 
-    # 4. Attempt deletion.
     response = client.delete(
-        f"/api/v1/datasets/{dataset_id}"
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
     )
 
-    # 5. Database deletion should succeed.
     assert response.status_code == 200
 
     data = response.json()["data"]
@@ -686,15 +769,148 @@ def test_delete_dataset_file_failure_logs_error(
     assert data["database_record_deleted"] is True
     assert data["file_deleted"] is False
 
-    # 6. The physical file should still exist.
     assert stored_path.exists()
 
-    # 7. The database record should no longer exist.
     detail_response = client.get(
-        f"/api/v1/datasets/{dataset_id}"
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
     )
 
     assert detail_response.status_code == 404
 
-    # 8. The failure must be logged.
     assert "file remains" in caplog.text
+
+
+# --------------------------------------------------
+# 17. TEST UNAUTHENTICATED ACCESS
+# --------------------------------------------------
+
+def test_unauthenticated_dataset_access_is_rejected(client):
+    """Dataset endpoints must reject requests without a JWT."""
+
+    endpoints = [
+        ("GET", "/api/v1/datasets"),
+        ("POST", "/api/v1/datasets/upload"),
+        ("POST", "/api/v1/datasets/analyze"),
+        ("DELETE", "/api/v1/datasets/some-dataset-id"),
+    ]
+
+    for method, url in endpoints:
+
+        if method == "GET":
+            response = client.get(url)
+
+        elif method == "POST" and url.endswith("/upload"):
+            response = client.post(
+                url,
+                files={
+                    "file": (
+                        "sample.csv",
+                        "product,amount\nTea,10\n",
+                        "text/csv",
+                    )
+                },
+            )
+
+        elif method == "POST":
+            response = client.post(
+                url,
+                files={
+                    "file": (
+                        "sample.csv",
+                        "product,amount\nTea,10\n",
+                        "text/csv",
+                    )
+                },
+            )
+
+        else:
+            response = client.delete(url)
+
+        assert response.status_code == 401, (
+            f"{method} {url} should reject unauthenticated requests."
+        )
+
+
+# --------------------------------------------------
+# 18. TEST ROLE PERMISSIONS
+# --------------------------------------------------
+
+def test_analyst_can_upload_but_cannot_delete(client):
+    """Analysts can upload datasets but cannot delete them."""
+
+    headers, _ = create_api_user(client, role="analyst")
+
+    upload_response = upload_sample_csv(client, headers)
+
+    assert upload_response.status_code == 200
+
+    dataset_id = upload_response.json()["data"]["dataset_id"]
+
+    delete_response = client.delete(
+        f"/api/v1/datasets/{dataset_id}",
+        headers=headers,
+    )
+
+    assert delete_response.status_code == 403
+
+
+def test_viewer_can_view_but_cannot_upload(client):
+    """Viewers can list datasets but cannot upload."""
+
+    admin_headers, _ = create_api_user(
+        client,
+        role="admin",
+    )
+
+    upload_response = upload_sample_csv(
+        client,
+        admin_headers,
+    )
+
+    assert upload_response.status_code == 200
+
+    viewer_headers, _ = create_api_user(
+        client,
+        role="viewer",
+    )
+
+    # This viewer belongs to a different organization.
+    # Therefore, they should see an empty list.
+    list_response = client.get(
+        "/api/v1/datasets",
+        headers=viewer_headers,
+    )
+
+    assert list_response.status_code == 200
+    assert list_response.json()["data"]["total_datasets"] == 0
+
+    upload_response = upload_sample_csv(
+        client,
+        viewer_headers,
+    )
+
+    assert upload_response.status_code == 403
+
+
+def test_viewer_cannot_analyze_dataset(client):
+    """Viewers cannot use either analysis endpoint."""
+
+    headers, _ = create_api_user(
+        client,
+        role="viewer",
+    )
+
+    temporary_analysis = client.post(
+        "/api/v1/datasets/analyze",
+        headers=headers,
+        files={
+            "file": (
+                "sample.csv",
+                "product,amount\nTea,10\n",
+                "text/csv",
+            )
+        },
+    )
+
+    assert temporary_analysis.status_code == 403

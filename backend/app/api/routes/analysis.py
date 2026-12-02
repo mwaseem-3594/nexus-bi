@@ -11,13 +11,10 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import (
-    DATASETS_DIR,
-    STORAGE_DIR,
-    DEFAULT_ORGANIZATION_ID,
-)
+from backend.app.core.config import DATASETS_DIR, STORAGE_DIR
 from backend.app.core.database import get_db
-from backend.app.models import Dataset
+from backend.app.core.dependencies import require_roles
+from backend.app.models import Dataset, OrganizationMembership
 from backend.app.schemas.analysis import DatasetAnalysisResponse
 
 from backend.app.services.pipeline.analyzer import analyze_file
@@ -36,6 +33,7 @@ ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
 
 # --------------------------------------------------
 # 1. ANALYZE A NEWLY UPLOADED DATASET
+# ADMIN / ANALYST ONLY
 # --------------------------------------------------
 
 @router.post(
@@ -44,6 +42,9 @@ ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
 )
 async def analyze_uploaded_dataset(
     file: UploadFile = File(...),
+    membership: OrganizationMembership = Depends(
+        require_roles("admin", "analyst")
+    ),
 ):
     """
     Upload a CSV or Excel file and run the complete Nexus BI
@@ -130,6 +131,7 @@ async def analyze_uploaded_dataset(
 
 # --------------------------------------------------
 # 2. ANALYZE AN EXISTING STORED DATASET
+# ADMIN / ANALYST ONLY
 # --------------------------------------------------
 
 @router.post(
@@ -139,17 +141,19 @@ async def analyze_uploaded_dataset(
 def analyze_stored_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
+    membership: OrganizationMembership = Depends(
+        require_roles("admin", "analyst")
+    ),
 ):
     """
-    Analyze a stored dataset belonging to the current organization.
+    Analyze a stored dataset belonging to the authenticated organization.
     """
 
-    # 1. Find the dataset within the current organization.
     dataset = (
         db.query(Dataset)
         .filter(
             Dataset.dataset_id == dataset_id,
-            Dataset.organization_id == DEFAULT_ORGANIZATION_ID,
+            Dataset.organization_id == membership.organization_id,
         )
         .first()
     )
@@ -160,14 +164,12 @@ def analyze_stored_dataset(
             detail="Dataset not found.",
         )
 
-    # 2. Locate the stored file.
     stored_path = (
         STORAGE_DIR / dataset.storage_path
     ).resolve()
 
     datasets_root = DATASETS_DIR.resolve()
 
-    # 3. Prevent paths outside the datasets storage directory.
     try:
         stored_path.relative_to(datasets_root)
 
@@ -177,14 +179,12 @@ def analyze_stored_dataset(
             detail="Invalid dataset storage path.",
         ) from error
 
-    # 4. Check that the file still exists.
     if not stored_path.is_file():
         raise HTTPException(
             status_code=404,
             detail="Stored dataset file not found.",
         )
 
-    # 5. Run the existing analytical pipeline.
     try:
         result = analyze_file(stored_path)
 

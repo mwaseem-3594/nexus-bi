@@ -5,11 +5,12 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-# Project root directory.
-# config.py -> core -> app -> backend -> nexus-bi
+# --------------------------------------------------
+# PROJECT CONFIGURATION
+# --------------------------------------------------
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-# Load environment variables from the project root .env file.
 load_dotenv(PROJECT_ROOT / ".env")
 
 
@@ -25,15 +26,55 @@ DEFAULT_ORGANIZATION_NAME = "Nexus BI Development"
 # JWT AUTHENTICATION CONFIGURATION
 # --------------------------------------------------
 
-# Never hardcode a signing secret or provide an insecure fallback.
 JWT_SECRET_KEY = os.getenv("NEXUS_BI_JWT_SECRET")
 
 JWT_ALGORITHM = "HS256"
 
 ACCESS_TOKEN_EXPIRE_MINUTES = 15
+REFRESH_TOKEN_EXPIRE_DAYS = 30
 
 JWT_ISSUER = "nexus-bi"
 JWT_AUDIENCE = "nexus-bi-api"
+
+
+# --------------------------------------------------
+# AUTHENTICATION COOKIE CONFIGURATION
+# --------------------------------------------------
+
+def _get_boolean_setting(name: str, default: bool = False) -> bool:
+    """Read a boolean environment variable safely."""
+
+    value = os.getenv(name)
+
+    if value is None:
+        return default
+
+    normalized = value.strip().lower()
+
+    if normalized in {"true", "1", "yes", "on"}:
+        return True
+
+    if normalized in {"false", "0", "no", "off"}:
+        return False
+
+    raise ValueError(
+        f"{name} must be set to true or false."
+    )
+
+
+# False for local HTTP development.
+# MUST be true when deployed over HTTPS in production.
+AUTH_COOKIE_SECURE = _get_boolean_setting(
+    "NEXUS_BI_COOKIE_SECURE",
+    default=False,
+)
+
+AUTH_COOKIE_SAMESITE = "lax"
+
+REFRESH_COOKIE_NAME = "nexus_bi_refresh"
+CSRF_COOKIE_NAME = "nexus_bi_csrf"
+
+AUTH_COOKIE_PATH = "/api/v1/auth"
 
 
 # --------------------------------------------------

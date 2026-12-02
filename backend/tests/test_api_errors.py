@@ -1,8 +1,66 @@
-﻿def test_dataset_not_found_returns_standard_error(client):
+﻿
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from backend.app.main import app
+from backend.app.core.security import hash_password
+from backend.app.core.tokens import create_access_token
+from backend.app.models import Organization, OrganizationMembership, User
+
+
+def create_admin_headers(client):
+    """Create a test admin user and return authenticated request headers."""
+
+    SessionLocal = client.app.state.test_session_local
+    db = SessionLocal()
+
+    try:
+        unique_id = str(uuid4())
+
+        organization = Organization(
+            name=f"Test Organization {unique_id}"
+        )
+
+        user = User(
+            email=f"admin-{unique_id}@example.com",
+            password_hash=hash_password("NexusBI-Test-Password-123"),
+            is_active=True,
+        )
+
+        db.add(organization)
+        db.add(user)
+        db.flush()
+
+        membership = OrganizationMembership(
+            user_id=user.user_id,
+            organization_id=organization.organization_id,
+            role="admin",
+        )
+
+        db.add(membership)
+        db.commit()
+
+        access_token = create_access_token(
+            subject=str(user.user_id)
+        )
+
+        return {
+            "Authorization": f"Bearer {access_token}"
+        }
+
+    finally:
+        db.close()
+
+
+def test_dataset_not_found_returns_standard_error(client):
     """A missing dataset should return a consistent 404 response."""
 
+    headers = create_admin_headers(client)
+
     response = client.get(
-        "/api/v1/datasets/00000000-0000-0000-0000-000000000000"
+        "/api/v1/datasets/00000000-0000-0000-0000-000000000000",
+        headers=headers,
     )
 
     assert response.status_code == 404
@@ -19,9 +77,12 @@
 def test_invalid_request_returns_standard_error(client):
     """A request missing required fields should return HTTP 422."""
 
+    headers = create_admin_headers(client)
+
     response = client.post(
         "/api/v1/datasets/upload",
         json={},
+        headers=headers,
     )
 
     assert response.status_code == 422
@@ -38,6 +99,8 @@ def test_invalid_request_returns_standard_error(client):
 def test_unsupported_file_returns_standard_error(client):
     """An unsupported upload format should return HTTP 400."""
 
+    headers = create_admin_headers(client)
+
     response = client.post(
         "/api/v1/datasets/upload",
         files={
@@ -47,6 +110,7 @@ def test_unsupported_file_returns_standard_error(client):
                 "text/plain",
             )
         },
+        headers=headers,
     )
 
     assert response.status_code == 400
@@ -63,9 +127,6 @@ def test_unsupported_file_returns_standard_error(client):
 def test_unexpected_error_returns_safe_response(client):
     """Unexpected errors should return HTTP 500 without leaking details."""
 
-    from fastapi.testclient import TestClient
-    from backend.app.main import app
-
     def trigger_unexpected_error():
         raise RuntimeError("Sensitive internal database information")
 
@@ -76,9 +137,15 @@ def test_unexpected_error_returns_safe_response(client):
     )
 
     try:
-        # Disable exception re-raising so we can inspect the HTTP 500 response.
-        with TestClient(app, raise_server_exceptions=False) as test_client:
-            response = test_client.get("/test-unexpected-error")
+        with TestClient(
+            app,
+            raise_server_exceptions=False,
+        ) as test_client:
+
+            response = test_client.get(
+                "/test-unexpected-error"
+            )
+
     finally:
         app.router.routes[:] = [
             route

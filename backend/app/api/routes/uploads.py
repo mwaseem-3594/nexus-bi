@@ -4,15 +4,11 @@ import logging
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from backend.app.models import Dataset
+from backend.app.models import Dataset, OrganizationMembership
 
-from backend.app.core.config import (
-    DATASETS_DIR,
-    STORAGE_DIR,
-    DEFAULT_ORGANIZATION_ID,
-)
-
+from backend.app.core.config import DATASETS_DIR, STORAGE_DIR
 from backend.app.core.database import get_db
+from backend.app.core.dependencies import require_roles
 
 from backend.app.schemas.dataset import (
     DatasetUploadResponse,
@@ -21,9 +17,7 @@ from backend.app.schemas.dataset import (
     DatasetDeleteResponse,
 )
 
-from backend.app.services.ingestion.loader import (
-    DataIngestionError,
-)
+from backend.app.services.ingestion.loader import DataIngestionError
 
 from backend.app.services.storage.dataset_storage import (
     DatasetStorageError,
@@ -38,7 +32,7 @@ router = APIRouter()
 
 
 # --------------------------------------------------
-# 1. UPLOAD DATASET
+# 1. UPLOAD DATASET — ADMIN / ANALYST
 # --------------------------------------------------
 
 @router.post(
@@ -50,13 +44,16 @@ router = APIRouter()
 async def upload_dataset(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    membership: OrganizationMembership = Depends(
+        require_roles("admin", "analyst")
+    ),
 ):
-    """Permanently upload a CSV or Excel dataset."""
+    """Upload a dataset into the authenticated user's organization."""
 
     try:
         result = await store_dataset(
             file=file,
-            organization_id=DEFAULT_ORGANIZATION_ID,
+            organization_id=membership.organization_id,
             db=db,
         )
 
@@ -94,7 +91,7 @@ async def upload_dataset(
 
 
 # --------------------------------------------------
-# 2. LIST DATASETS
+# 2. LIST DATASETS — ALL ROLES
 # --------------------------------------------------
 
 @router.get(
@@ -105,13 +102,16 @@ async def upload_dataset(
 )
 def list_datasets(
     db: Session = Depends(get_db),
+    membership: OrganizationMembership = Depends(
+        require_roles("admin", "analyst", "viewer")
+    ),
 ):
-    """Return datasets belonging to the development organization."""
+    """List datasets belonging to the authenticated user's organization."""
 
     datasets = (
         db.query(Dataset)
         .filter(
-            Dataset.organization_id == DEFAULT_ORGANIZATION_ID
+            Dataset.organization_id == membership.organization_id
         )
         .order_by(Dataset.uploaded_at.desc())
         .all()
@@ -143,7 +143,7 @@ def list_datasets(
 
 
 # --------------------------------------------------
-# 3. GET DATASET DETAILS
+# 3. GET DATASET DETAILS — ALL ROLES
 # --------------------------------------------------
 
 @router.get(
@@ -155,14 +155,17 @@ def list_datasets(
 def get_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
+    membership: OrganizationMembership = Depends(
+        require_roles("admin", "analyst", "viewer")
+    ),
 ):
-    """Retrieve one dataset belonging to the development organization."""
+    """Retrieve a dataset belonging to the authenticated user's organization."""
 
     dataset = (
         db.query(Dataset)
         .filter(
             Dataset.dataset_id == dataset_id,
-            Dataset.organization_id == DEFAULT_ORGANIZATION_ID,
+            Dataset.organization_id == membership.organization_id,
         )
         .first()
     )
@@ -196,7 +199,7 @@ def get_dataset(
 
 
 # --------------------------------------------------
-# 4. DELETE DATASET
+# 4. DELETE DATASET — ADMIN ONLY
 # --------------------------------------------------
 
 @router.delete(
@@ -208,15 +211,17 @@ def get_dataset(
 def delete_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
+    membership: OrganizationMembership = Depends(
+        require_roles("admin")
+    ),
 ):
-    """Safely delete a dataset belonging to the development organization."""
+    """Safely delete a dataset belonging to the authenticated organization."""
 
-    # Find the dataset within the current organization.
     dataset = (
         db.query(Dataset)
         .filter(
             Dataset.dataset_id == dataset_id,
-            Dataset.organization_id == DEFAULT_ORGANIZATION_ID,
+            Dataset.organization_id == membership.organization_id,
         )
         .first()
     )
@@ -227,11 +232,9 @@ def delete_dataset(
             detail="Dataset not found.",
         )
 
-    # Resolve the physical file path.
     stored_path = (STORAGE_DIR / dataset.storage_path).resolve()
     datasets_root = DATASETS_DIR.resolve()
 
-    # Ensure the file belongs to our datasets directory.
     try:
         stored_path.relative_to(datasets_root)
 
@@ -241,14 +244,12 @@ def delete_dataset(
             detail="Invalid dataset storage path.",
         ) from error
 
-    # Reject unexpected filesystem objects.
     if stored_path.exists() and not stored_path.is_file():
         raise HTTPException(
             status_code=400,
             detail="Stored dataset path is not a file.",
         )
 
-    # First delete the database record.
     try:
         db.delete(dataset)
         db.commit()
@@ -266,7 +267,6 @@ def delete_dataset(
             detail="Could not delete the dataset.",
         ) from error
 
-    # Then attempt to delete the physical file.
     file_deleted = False
 
     try:
