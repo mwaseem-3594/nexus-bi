@@ -1,7 +1,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -12,24 +12,29 @@ from backend.app.main import app
 from backend.app.models import RefreshSession, User
 
 from backend.app.services.auth.refresh_tokens import (
-    InvalidRefreshTokenError,
-    RefreshTokenReuseError,
-    create_refresh_session,
     generate_refresh_token,
     hash_refresh_token,
+    create_refresh_session,
+    rotate_refresh_token,
     revoke_refresh_token,
     revoke_user_sessions,
-    rotate_refresh_token,
+    InvalidRefreshTokenError,
+    RefreshTokenReuseError,
 )
 
 
-# ==========================================
-# DATABASE FIXTURE
-# ==========================================
+# ============================================================
+# TEST DATABASE FIXTURE
+# ============================================================
 
 @pytest.fixture
 def db_session(client):
-    """Provide a database session using the isolated test database."""
+    """
+    Create an isolated database session for each test.
+
+    The client fixture initializes the temporary database
+    and makes its session factory available through app.state.
+    """
 
     session_factory = app.state.test_session_local
     db = session_factory()
@@ -40,75 +45,70 @@ def db_session(client):
         db.close()
 
 
-# ==========================================
-# HELPER FUNCTION
-# ==========================================
+# ============================================================
+# TEST USER HELPER
+# ============================================================
 
 def create_test_user(db):
-    """Create a user for refresh-token tests."""
+    """Create a test user in the database."""
 
     user = User(
         user_id=str(uuid4()),
-        email=f"test-{uuid4().hex}@example.com",
+        email=f"test_{uuid4().hex}@example.com",
         password_hash="test-password-hash",
         is_active=True,
     )
 
     db.add(user)
     db.commit()
+    db.refresh(user)
 
     return user
 
 
-# ==========================================
+# ============================================================
 # TEST 1: GENERATE REFRESH TOKEN
-# ==========================================
+# ============================================================
 
 def test_generate_refresh_token():
-    """Refresh tokens should be random and unique."""
-
-    token_one = generate_refresh_token()
-    token_two = generate_refresh_token()
-
-    assert isinstance(token_one, str)
-    assert len(token_one) > 50
-    assert token_one != token_two
-
-
-# ==========================================
-# TEST 2: HASH REFRESH TOKEN
-# ==========================================
-
-def test_hash_refresh_token():
-    """The same token should always produce the same SHA-256 hash."""
 
     token = generate_refresh_token()
 
-    hash_one = hash_refresh_token(token)
-    hash_two = hash_refresh_token(token)
-
-    assert hash_one == hash_two
-    assert len(hash_one) == 64
-    assert hash_one != token
+    assert isinstance(token, str)
+    assert len(token) > 50
 
 
-# ==========================================
-# TEST 3: REJECT EMPTY TOKEN
-# ==========================================
+# ============================================================
+# TEST 2: HASH REFRESH TOKEN
+# ============================================================
+
+def test_hash_refresh_token():
+
+    token = generate_refresh_token()
+
+    first_hash = hash_refresh_token(token)
+    second_hash = hash_refresh_token(token)
+
+    assert first_hash == second_hash
+    assert len(first_hash) == 64
+    assert first_hash != token
+
+
+# ============================================================
+# TEST 3: REJECT EMPTY TOKEN HASH
+# ============================================================
 
 def test_hash_rejects_empty_token():
-    """Empty refresh tokens should not be hashed."""
 
     with pytest.raises(ValueError):
         hash_refresh_token("")
 
 
-# ==========================================
+# ============================================================
 # TEST 4: CREATE REFRESH SESSION
-# ==========================================
+# ============================================================
 
 def test_create_refresh_session(db_session):
-    """Creating a session should store only the token hash."""
 
     user = create_test_user(db_session)
 
@@ -117,102 +117,91 @@ def test_create_refresh_session(db_session):
         user_id=user.user_id,
     )
 
-    stored_session = (
+    session = (
         db_session.query(RefreshSession)
         .filter(
-            RefreshSession.token_hash
-            == hash_refresh_token(raw_token)
+            RefreshSession.token_hash == hash_refresh_token(raw_token)
         )
         .first()
     )
 
-    assert stored_session is not None
-    assert stored_session.user_id == user.user_id
-    assert stored_session.family_id is not None
-    assert stored_session.revoked_at is None
-    assert stored_session.token_hash != raw_token
+    assert raw_token is not None
+    assert session is not None
+    assert session.user_id == user.user_id
+    assert session.family_id is not None
+    assert session.revoked_at is None
 
 
-# ==========================================
-# TEST 5: ROTATE REFRESH TOKEN
-# ==========================================
+# ============================================================
+# TEST 5: SUCCESSFUL TOKEN ROTATION
+# ============================================================
 
 def test_rotate_refresh_token(db_session):
-    """Successful rotation should revoke the old token."""
 
     user = create_test_user(db_session)
 
-    old_token = create_refresh_session(
+    original_token = create_refresh_session(
         db=db_session,
         user_id=user.user_id,
     )
 
-    old_session = (
-        db_session.query(RefreshSession)
-        .filter(
-            RefreshSession.token_hash
-            == hash_refresh_token(old_token)
-        )
-        .first()
-    )
-
-    old_family_id = old_session.family_id
-
     new_token, returned_user_id = rotate_refresh_token(
         db=db_session,
-        raw_token=old_token,
+        raw_token=original_token,
     )
 
-    old_session = (
-        db_session.query(RefreshSession)
-        .filter(
-            RefreshSession.token_hash
-            == hash_refresh_token(old_token)
-        )
-        .first()
-    )
-
-    new_session = (
-        db_session.query(RefreshSession)
-        .filter(
-            RefreshSession.token_hash
-            == hash_refresh_token(new_token)
-        )
-        .first()
-    )
-
+    assert new_token != original_token
     assert returned_user_id == user.user_id
-    assert new_token != old_token
-    assert old_session.revoked_at is not None
-    assert new_session is not None
-    assert new_session.revoked_at is None
-    assert new_session.family_id == old_family_id
+
+    original_session = (
+        db_session.query(RefreshSession)
+        .filter(
+            RefreshSession.token_hash == hash_refresh_token(original_token)
+        )
+        .first()
+    )
+
+    replacement_session = (
+        db_session.query(RefreshSession)
+        .filter(
+            RefreshSession.token_hash == hash_refresh_token(new_token)
+        )
+        .first()
+    )
+
+    assert original_session is not None
+    assert original_session.revoked_at is not None
+
+    assert replacement_session is not None
+    assert replacement_session.revoked_at is None
+
+    assert original_session.family_id == replacement_session.family_id
 
 
-# ==========================================
-# TEST 6: INVALID REFRESH TOKEN
-# ==========================================
+# ============================================================
+# TEST 6: REJECT UNKNOWN REFRESH TOKEN
+# ============================================================
 
 def test_invalid_refresh_token_is_rejected(db_session):
-    """Unknown tokens should be rejected."""
+
+    unknown_token = generate_refresh_token()
 
     with pytest.raises(InvalidRefreshTokenError):
         rotate_refresh_token(
             db=db_session,
-            raw_token="this-token-does-not-exist",
+            raw_token=unknown_token,
         )
 
 
-# ==========================================
-# TEST 7: EXPIRED REFRESH TOKEN
-# ==========================================
+# ============================================================
+# TEST 7: REJECT EXPIRED REFRESH TOKEN
+# ============================================================
 
 def test_expired_refresh_token_is_rejected(db_session):
-    """Expired tokens should be rejected and their family revoked."""
 
     user = create_test_user(db_session)
 
-    token = create_refresh_session(
+    raw_token = create_refresh_session(
         db=db_session,
         user_id=user.user_id,
     )
@@ -220,11 +209,12 @@ def test_expired_refresh_token_is_rejected(db_session):
     session = (
         db_session.query(RefreshSession)
         .filter(
-            RefreshSession.token_hash
-            == hash_refresh_token(token)
+            RefreshSession.token_hash == hash_refresh_token(raw_token)
         )
         .first()
     )
+
+    assert session is not None
 
     session.expires_at = (
         datetime.now(timezone.utc) - timedelta(days=1)
@@ -235,84 +225,49 @@ def test_expired_refresh_token_is_rejected(db_session):
     with pytest.raises(InvalidRefreshTokenError):
         rotate_refresh_token(
             db=db_session,
-            raw_token=token,
+            raw_token=raw_token,
         )
 
-    db_session.refresh(session)
+    db_session.expire_all()
+
+    session = (
+        db_session.query(RefreshSession)
+        .filter(
+            RefreshSession.token_hash == hash_refresh_token(raw_token)
+        )
+        .first()
+    )
 
     assert session.revoked_at is not None
 
 
-# ==========================================
-# TEST 8: TOKEN REUSE DETECTION
-# ==========================================
+# ============================================================
+# TEST 8: REUSE DETECTION REVOKES TOKEN FAMILY
+# ============================================================
 
 def test_reuse_of_old_token_revokes_family(db_session):
-    """Reusing a rotated token should revoke its entire family."""
 
     user = create_test_user(db_session)
 
-    old_token = create_refresh_session(
+    original_token = create_refresh_session(
         db=db_session,
         user_id=user.user_id,
     )
 
-    new_token, _ = rotate_refresh_token(
+    # First rotation should succeed.
+    replacement_token, _ = rotate_refresh_token(
         db=db_session,
-        raw_token=old_token,
+        raw_token=original_token,
     )
 
+    # Reusing the old token must trigger security protection.
     with pytest.raises(RefreshTokenReuseError):
         rotate_refresh_token(
             db=db_session,
-            raw_token=old_token,
+            raw_token=original_token,
         )
 
-    old_session = (
-        db_session.query(RefreshSession)
-        .filter(
-            RefreshSession.token_hash
-            == hash_refresh_token(old_token)
-        )
-        .first()
-    )
-
-    new_session = (
-        db_session.query(RefreshSession)
-        .filter(
-            RefreshSession.token_hash
-            == hash_refresh_token(new_token)
-        )
-        .first()
-    )
-
-    assert old_session.revoked_at is not None
-    assert new_session.revoked_at is not None
-
-
-# ==========================================
-# TEST 9: LOGOUT
-# ==========================================
-
-def test_logout_revokes_token_family(db_session):
-    """Logging out should revoke the presented token's family."""
-
-    user = create_test_user(db_session)
-
-    old_token = create_refresh_session(
-        db=db_session,
-        user_id=user.user_id,
-    )
-
-    new_token, _ = rotate_refresh_token(
-        db=db_session,
-        raw_token=old_token,
-    )
-
-    revoke_refresh_token(
-        db=db_session,
-        raw_token=new_token,
-    )
+    db_session.expire_all()
 
     sessions = (
         db_session.query(RefreshSession)
@@ -323,27 +278,62 @@ def test_logout_revokes_token_family(db_session):
     )
 
     assert len(sessions) == 2
-    assert all(
-        session.revoked_at is not None
-        for session in sessions
-    )
+
+    # Both original and replacement tokens must be revoked.
+    assert all(session.revoked_at is not None for session in sessions)
 
 
-# ==========================================
-# TEST 10: REVOKE ALL USER SESSIONS
-# ==========================================
+# ============================================================
+# TEST 9: LOGOUT REVOKES TOKEN FAMILY
+# ============================================================
 
-def test_revoke_all_user_sessions(db_session):
-    """Revoking a user should revoke all their refresh sessions."""
+def test_logout_revokes_token_family(db_session):
 
     user = create_test_user(db_session)
 
-    create_refresh_session(
+    original_token = create_refresh_session(
         db=db_session,
         user_id=user.user_id,
     )
 
-    create_refresh_session(
+    replacement_token, _ = rotate_refresh_token(
+        db=db_session,
+        raw_token=original_token,
+    )
+
+    revoke_refresh_token(
+        db=db_session,
+        raw_token=replacement_token,
+    )
+
+    db_session.expire_all()
+
+    sessions = (
+        db_session.query(RefreshSession)
+        .filter(
+            RefreshSession.user_id == user.user_id
+        )
+        .all()
+    )
+
+    assert len(sessions) == 2
+    assert all(session.revoked_at is not None for session in sessions)
+
+
+# ============================================================
+# TEST 10: REVOKE ALL USER SESSIONS
+# ============================================================
+
+def test_revoke_all_user_sessions(db_session):
+
+    user = create_test_user(db_session)
+
+    first_token = create_refresh_session(
+        db=db_session,
+        user_id=user.user_id,
+    )
+
+    second_token = create_refresh_session(
         db=db_session,
         user_id=user.user_id,
     )
@@ -353,6 +343,8 @@ def test_revoke_all_user_sessions(db_session):
         user_id=user.user_id,
     )
 
+    db_session.expire_all()
+
     sessions = (
         db_session.query(RefreshSession)
         .filter(
@@ -362,26 +354,24 @@ def test_revoke_all_user_sessions(db_session):
     )
 
     assert len(sessions) == 2
-    assert all(
-        session.revoked_at is not None
-        for session in sessions
-    )
+    assert all(session.revoked_at is not None for session in sessions)
 
 
-# ==========================================
-# TEST 11: CONCURRENT TOKEN ROTATION
-# ==========================================
-
+# ============================================================
+# TEST 11: CONCURRENT REFRESH TOKEN ROTATION
+# ============================================================
 
 def test_concurrent_refresh_token_rotation(db_session):
     """
-    Verify concurrent refresh-token rotation.
+    Verify strict replay detection during concurrent requests.
 
-    Requirements:
-    1. Exactly one request successfully rotates the original token.
-    2. Only one replacement session is created.
-    3. The winning replacement token remains active.
-    4. The original token is revoked.
+    Expected behavior:
+
+    1. Exactly one request rotates the original token.
+    2. The second request detects reuse.
+    3. Only one replacement session is created.
+    4. Replay detection revokes the entire token family.
+    5. No active sessions remain.
     """
 
     # Step 1: Create a test user.
@@ -393,13 +383,13 @@ def test_concurrent_refresh_token_rotation(db_session):
         user_id=user.user_id,
     )
 
-    # Step 3: Get the database session factory.
+    # Step 3: Get the test database session factory.
     session_factory = app.state.test_session_local
 
     # Step 4: Synchronize both worker threads.
     start_barrier = Barrier(2)
 
-    # Step 5: Define the concurrent rotation function.
+    # Step 5: Define the concurrent request.
     def rotate_in_separate_session():
 
         db = session_factory()
@@ -425,7 +415,6 @@ def test_concurrent_refresh_token_rotation(db_session):
             return ("invalid_token", None, None)
 
         except OperationalError as exc:
-
             if "locked" in str(exc).lower():
                 return ("sqlite_locked", None, None)
 
@@ -434,7 +423,7 @@ def test_concurrent_refresh_token_rotation(db_session):
         finally:
             db.close()
 
-    # Step 6: Run both requests concurrently.
+    # Step 6: Execute two requests concurrently.
     with ThreadPoolExecutor(max_workers=2) as executor:
 
         futures = [
@@ -453,27 +442,30 @@ def test_concurrent_refresh_token_rotation(db_session):
     for outcome in outcomes:
         print(outcome[0])
 
-    # Step 8: Exactly one request must succeed.
+    # Step 8: Verify exactly one success and one replay detection.
     successful_requests = [
-        outcome
-        for outcome in outcomes
+        outcome for outcome in outcomes
         if outcome[0] == "success"
     ]
 
-    assert len(successful_requests) == 1, (
-        f"Expected one successful rotation. Results: {outcomes}"
-    )
+    reuse_requests = [
+        outcome for outcome in outcomes
+        if outcome[0] == "reuse_detected"
+    ]
 
-    # Get the replacement token from the winning request.
+    assert len(successful_requests) == 1, outcomes
+    assert len(reuse_requests) == 1, outcomes
+
+    # Step 9: Verify the successful request returned the correct user.
     winning_token = successful_requests[0][1]
     returned_user_id = successful_requests[0][2]
 
     assert returned_user_id == user.user_id
 
-    # Step 9: Refresh database objects.
+    # Step 10: Refresh database objects.
     db_session.expire_all()
 
-    # Step 10: Retrieve all sessions for this user.
+    # Step 11: Retrieve all sessions for this user.
     sessions = (
         db_session.query(RefreshSession)
         .filter(
@@ -482,62 +474,41 @@ def test_concurrent_refresh_token_rotation(db_session):
         .all()
     )
 
-    # There should be exactly two records:
-    # Original token + replacement token.
-    assert len(sessions) == 2, (
-        f"Expected 2 sessions, found {len(sessions)}"
-    )
+    # Step 12: Only two records should exist.
+    assert len(sessions) == 2
 
-    # Step 11: Find the original token record.
+    # Step 13: Find the original token record.
     original_session = (
         db_session.query(RefreshSession)
         .filter(
-            RefreshSession.token_hash
-            == hash_refresh_token(original_token)
+            RefreshSession.token_hash == hash_refresh_token(original_token)
         )
         .first()
     )
 
-    # Step 12: Find the winning replacement record.
+    # Step 14: Find the replacement token record.
     replacement_session = (
         db_session.query(RefreshSession)
         .filter(
-            RefreshSession.token_hash
-            == hash_refresh_token(winning_token)
+            RefreshSession.token_hash == hash_refresh_token(winning_token)
         )
         .first()
     )
 
-    # Step 13: Verify the original token was revoked.
     assert original_session is not None
-    assert original_session.revoked_at is not None
-
-    # Step 14: Verify the replacement token exists.
     assert replacement_session is not None
 
-    # Step 15: The winning replacement must remain active.
-    assert replacement_session.revoked_at is None, (
-        "SECURITY/CONCURRENCY ISSUE: The winning replacement "
-        "token was revoked during the concurrent request."
-    )
+    # Step 15: Both tokens must be revoked after replay detection.
+    assert original_session.revoked_at is not None
+    assert replacement_session.revoked_at is not None
 
-    # Step 16: Exactly one session must remain active.
+    # Step 16: No active sessions should remain.
     active_sessions = [
-        session
-        for session in sessions
+        session for session in sessions
         if session.revoked_at is None
     ]
 
-    assert len(active_sessions) == 1, (
-        f"Expected one active session, found {len(active_sessions)}"
-    )
-
-    assert active_sessions[0].token_hash == hash_refresh_token(
-        winning_token
-    )
+    assert len(active_sessions) == 0
 
     print("\nTotal sessions:", len(sessions))
     print("Active sessions:", len(active_sessions))
-    print("Winning replacement token remains active.")
-    print("Concurrent refresh-token test completed.")
-

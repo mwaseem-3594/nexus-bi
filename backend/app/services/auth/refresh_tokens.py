@@ -162,29 +162,25 @@ def create_refresh_session(
 # ROTATE REFRESH TOKEN
 # --------------------------------------------------
 
+
 def rotate_refresh_token(
     db: Session,
     raw_token: str,
 ) -> tuple[str, str]:
     """
-    Validate and rotate a refresh token.
+    Atomically validate and rotate a refresh token.
 
-    Returns:
-        (new_raw_token, user_id)
-
-    Security behavior:
-    - Unknown tokens are rejected.
-    - Expired tokens are rejected and their family is revoked.
-    - Previously revoked tokens trigger reuse detection.
-    - Successful rotation revokes the old token.
-    - The replacement token belongs to the same family.
+    Only one request can successfully claim an active token.
+    Reuse of a revoked token revokes the entire token family.
     """
 
     if not isinstance(raw_token, str) or not raw_token:
         raise InvalidRefreshTokenError("Invalid refresh token.")
 
     token_hash = hash_refresh_token(raw_token)
+    now = _utc_now()
 
+    # Find the original session.
     session = (
         db.query(RefreshSession)
         .filter(RefreshSession.token_hash == token_hash)
@@ -194,50 +190,81 @@ def rotate_refresh_token(
     if session is None:
         raise InvalidRefreshTokenError("Invalid refresh token.")
 
-    # Reuse detection must happen before expiration checking.
-    if session.revoked_at is not None:
-        _revoke_family(db, session.family_id)
-
-        # Persist the family revocation before raising.
-        db.commit()
-
-        raise RefreshTokenReuseError(
-            "Refresh token reuse detected. Please log in again."
-        )
-
-    now = _utc_now()
-    expires_at = _ensure_utc(session.expires_at)
-
-    if expires_at <= now:
-        _revoke_family(db, session.family_id)
-
-        db.commit()
-
-        raise InvalidRefreshTokenError(
-            "Refresh token has expired."
-        )
-
-    # Preserve the original user and token family.
     user_id = session.user_id
     family_id = session.family_id
 
-    # Revoke the old token.
-    session.revoked_at = now
-
-    # Generate its replacement.
-    new_raw_token = generate_refresh_token()
-
-    _create_session_record(
-        db=db,
-        user_id=user_id,
-        family_id=family_id,
-        raw_token=new_raw_token,
+    # Atomically claim the token.
+    # Only an active, unexpired token can be claimed.
+    claimed_rows = (
+        db.query(RefreshSession)
+        .filter(
+            RefreshSession.token_hash == token_hash,
+            RefreshSession.revoked_at.is_(None),
+            RefreshSession.expires_at > now,
+        )
+        .update(
+            {RefreshSession.revoked_at: now},
+            synchronize_session=False,
+        )
     )
 
-    # Save old-token revocation and new-token creation together.
-    db.commit()
+    # Another request already claimed this token,
+    # or the token has expired.
+    if claimed_rows != 1:
+
+        db.rollback()
+
+        # Reload the latest database state.
+        session = (
+            db.query(RefreshSession)
+            .filter(RefreshSession.token_hash == token_hash)
+            .first()
+        )
+
+        if session is None:
+            raise InvalidRefreshTokenError("Invalid refresh token.")
+
+        if session.revoked_at is not None:
+            _revoke_family(db, family_id)
+            db.commit()
+
+            raise RefreshTokenReuseError(
+                "Refresh token reuse detected. Please log in again."
+            )
+
+        if _ensure_utc(session.expires_at) <= now:
+            _revoke_family(db, family_id)
+            db.commit()
+
+            raise InvalidRefreshTokenError(
+                "Refresh token has expired."
+            )
+
+        raise InvalidRefreshTokenError(
+            "Refresh token could not be rotated."
+        )
+
+    try:
+        # Create exactly one replacement after claiming the old token.
+        new_raw_token = generate_refresh_token()
+
+        _create_session_record(
+            db=db,
+            user_id=user_id,
+            family_id=family_id,
+            raw_token=new_raw_token,
+        )
+
+        # Old-token revocation and replacement creation
+        # are committed in the same transaction.
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
 
     return new_raw_token, user_id
+
 
 
 # --------------------------------------------------

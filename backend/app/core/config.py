@@ -23,6 +23,40 @@ DEFAULT_ORGANIZATION_NAME = "Nexus BI Development"
 
 
 # --------------------------------------------------
+# DATABASE CONFIGURATION
+# --------------------------------------------------
+
+# If NEXUS_BI_DATABASE_URL is not configured,
+# Nexus BI uses SQLite for local development.
+
+_storage_setting = os.getenv("NEXUS_BI_STORAGE_DIR")
+
+if _storage_setting:
+    STORAGE_DIR = Path(_storage_setting).expanduser()
+
+    if not STORAGE_DIR.is_absolute():
+        STORAGE_DIR = PROJECT_ROOT / STORAGE_DIR
+else:
+    STORAGE_DIR = PROJECT_ROOT / "storage"
+
+DATASETS_DIR = STORAGE_DIR / "datasets"
+
+DATABASE_PATH = STORAGE_DIR / "nexus_bi.db"
+
+DATABASE_URL = os.getenv("NEXUS_BI_DATABASE_URL")
+
+if not DATABASE_URL:
+    DATABASE_URL = f"sqlite:///{DATABASE_PATH.as_posix()}"
+
+
+def ensure_storage_directories() -> None:
+    """Create required storage directories if they do not exist."""
+
+    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    DATASETS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+# --------------------------------------------------
 # JWT AUTHENTICATION CONFIGURATION
 # --------------------------------------------------
 
@@ -75,30 +109,3 @@ REFRESH_COOKIE_NAME = "nexus_bi_refresh"
 CSRF_COOKIE_NAME = "nexus_bi_csrf"
 
 AUTH_COOKIE_PATH = "/api/v1/auth"
-
-
-# --------------------------------------------------
-# STORAGE CONFIGURATION
-# --------------------------------------------------
-
-_storage_setting = os.getenv("NEXUS_BI_STORAGE_DIR")
-
-if _storage_setting:
-    STORAGE_DIR = Path(_storage_setting).expanduser()
-
-    if not STORAGE_DIR.is_absolute():
-        STORAGE_DIR = PROJECT_ROOT / STORAGE_DIR
-else:
-    STORAGE_DIR = PROJECT_ROOT / "storage"
-
-
-DATASETS_DIR = STORAGE_DIR / "datasets"
-
-DATABASE_PATH = STORAGE_DIR / "nexus_bi.db"
-
-
-def ensure_storage_directories() -> None:
-    """Create required storage directories if they do not exist."""
-
-    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-    DATASETS_DIR.mkdir(parents=True, exist_ok=True)

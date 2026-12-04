@@ -1,0 +1,6 @@
+﻿order_id,order_date,product,category,quantity,unit_price
+1001,2026-11-01,Laptop,Electronics,2,150000
+1002,2026-11-02,Mouse,Accessories,5,2500
+1003,2026-11-03,Keyboard,Accessories,3,4500
+1004,2026-11-04,Monitor,Electronics,2,45000
+1005,2026-11-05,Desk,Furniture,1,22000
