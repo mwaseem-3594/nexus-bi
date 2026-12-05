@@ -416,3 +416,147 @@ def test_duplicate_column_names_are_rejected():
         match="(?i)duplicate",
     ):
         analyze_sales_insights(df)
+
+
+# =========================================================
+# 7. EVIDENCE AND RECOMMENDATION TESTS
+# =========================================================
+
+def test_all_insights_include_evidence_and_recommendations():
+
+    df = make_test_dataframe()
+
+    insights = analyze_sales_insights(df)
+
+    assert len(insights) == 5
+
+    for insight in insights:
+        assert isinstance(insight["evidence"], dict)
+        assert insight["evidence"]
+
+        assert isinstance(insight["recommendation"], str)
+        assert insight["recommendation"].strip()
+
+
+def test_top_product_evidence_matches_calculated_revenue():
+
+    df = make_test_dataframe()
+
+    insights = analyze_sales_insights(df)
+
+    top_product = get_insight(
+        insights,
+        "top_product",
+    )
+
+    assert top_product["evidence"]["group_value"] == "Product B"
+    assert top_product["evidence"]["net_revenue"] == 150.0
+    assert top_product["evidence"]["ranking_basis"] == "net_revenue"
+    assert top_product["evidence"]["currency"] == "PKR"
+
+
+def test_return_rate_evidence_contains_quantities():
+
+    df = make_test_dataframe()
+
+    insights = analyze_sales_insights(df)
+
+    return_rate = get_insight(
+        insights,
+        "return_rate",
+    )
+
+    assert return_rate["evidence"]["total_sold_quantity"] == 3.0
+    assert return_rate["evidence"]["total_returned_quantity"] == 1.0
+
+    assert return_rate["evidence"]["return_rate_percentage"] == pytest.approx(
+        33.33,
+        abs=0.01,
+    )
+
+
+def test_discount_rate_evidence_contains_financial_values():
+
+    df = make_test_dataframe()
+
+    insights = analyze_sales_insights(df)
+
+    discount_rate = get_insight(
+        insights,
+        "discount_rate",
+    )
+
+    # Gross sales = (2 * 100) + (1 * 150) = 350
+    # Sales discount = 10
+    # Discount rate = 10 / 350 * 100 = 2.857...
+
+    assert discount_rate["evidence"]["gross_sales"] == 350.0
+    assert discount_rate["evidence"]["total_sales_discount"] == 10.0
+
+    assert discount_rate["value"] == pytest.approx(
+        2.86,
+        abs=0.01,
+    )
+
+
+def test_blank_product_names_are_grouped_as_unspecified():
+
+    df = make_test_dataframe()
+
+    # Only the first sale has a blank product name.
+    # Its net revenue is 190, which should make
+    # "Unspecified" the top product.
+
+    df.loc[0, "Product_Name"] = " "
+
+    insights = analyze_sales_insights(df)
+
+    top_product = get_insight(
+        insights,
+        "top_product",
+    )
+
+    assert top_product["evidence"]["group_value"] == "Unspecified"
+    assert top_product["value"] == 190.0
+
+
+def test_decimal_calculations_avoid_float_accumulation_errors():
+
+    df = pd.DataFrame({
+        "Transaction_Type": ["Sale", "Sale"],
+        "Product_Name": ["Product A", "Product A"],
+        "Category": ["Category A", "Category A"],
+        "Region": ["Region A", "Region A"],
+        "Quantity": [1, 1],
+        "Unit_Price": [0.10, 0.20],
+        "Discount_Amount": [0.00, 0.00],
+    })
+
+    insights = analyze_sales_insights(df)
+
+    top_product = get_insight(
+        insights,
+        "top_product",
+    )
+
+    assert top_product["value"] == 0.30
+    assert top_product["evidence"]["net_revenue"] == 0.30
+
+
+def test_insights_preserve_original_output_fields():
+
+    df = make_test_dataframe()
+
+    insights = analyze_sales_insights(df)
+
+    required_fields = {
+        "type",
+        "title",
+        "message",
+        "value",
+        "evidence",
+        "recommendation",
+    }
+
+    for insight in insights:
+        assert required_fields.issubset(insight.keys())

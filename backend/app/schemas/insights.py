@@ -1,4 +1,5 @@
-﻿from typing import Literal
+﻿
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -19,3 +20,9 @@ class BusinessInsightSchema(BaseModel):
     title: str
     message: str
     value: float
+
+    # Supporting data used to verify the insight.
+    evidence: dict[str, Any] | None = None
+
+    # Suggested business action based on the insight.
+    recommendation: str | None = None

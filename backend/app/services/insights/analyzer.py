@@ -1,9 +1,16 @@
 
-"""Rule-based business insights for Nexus BI retail transactions."""
+"""Rule-based business insights for Nexus BI retail transactions.
+
+All financial calculations use Decimal to reduce floating-point errors.
+The module remains independent of the full metrics calculator so it can
+also analyze lightweight DataFrames.
+"""
 
 from __future__ import annotations
 
-import numpy as np
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from typing import Any
+
 import pandas as pd
 
 
@@ -18,6 +25,45 @@ REQUIRED_COLUMNS = {
 }
 
 ALLOWED_TRANSACTION_TYPES = {"Sale", "Return"}
+
+ZERO = Decimal("0")
+ONE_HUNDRED = Decimal("100")
+MONEY_PLACES = Decimal("0.01")
+RATE_PLACES = Decimal("0.01")
+
+
+def _to_decimal(value: Any, column: str) -> Decimal:
+    """Convert a numeric value to a finite Decimal."""
+
+    try:
+        if pd.isna(value) or isinstance(value, bool):
+            raise ValueError
+
+        result = Decimal(str(value))
+
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(
+            f"{column} contains missing or invalid numeric values."
+        ) from None
+
+    if not result.is_finite():
+        raise ValueError(
+            f"{column} contains non-finite numeric values."
+        )
+
+    return result
+
+
+def _round_decimal(
+    value: Decimal,
+    places: Decimal = MONEY_PLACES,
+) -> Decimal:
+    """Round a Decimal using standard financial half-up rounding."""
+
+    return value.quantize(
+        places,
+        rounding=ROUND_HALF_UP,
+    )
 
 
 def _validate_input(dataframe: pd.DataFrame) -> None:
@@ -57,70 +103,71 @@ def _validate_input(dataframe: pd.DataFrame) -> None:
         )
 
 
-def _calculate_net_revenue(dataframe: pd.DataFrame) -> pd.Series:
+def _calculate_net_revenue(
+    dataframe: pd.DataFrame,
+) -> pd.Series:
     """
     Calculate signed net revenue for each transaction line.
 
-    Sales increase revenue.
-    Returns reduce revenue.
+    Line revenue = Quantity * Unit_Price - Discount_Amount
 
-    Formula:
-        Line Revenue = Quantity * Unit Price - Discount
+    Sales increase revenue. Returns reduce revenue.
     """
 
-    numeric_columns = [
-        "Quantity",
-        "Unit_Price",
-        "Discount_Amount",
-    ]
+    revenues = []
 
-    numeric_data = {}
+    for row in dataframe.itertuples(index=False):
+        # Access by column name so column order does not matter.
+        values = row._asdict()
 
-    for column in numeric_columns:
-
-        values = pd.to_numeric(
-            dataframe[column],
-            errors="coerce",
+        quantity = _to_decimal(
+            values["Quantity"],
+            "Quantity",
+        )
+        unit_price = _to_decimal(
+            values["Unit_Price"],
+            "Unit_Price",
+        )
+        discount = _to_decimal(
+            values["Discount_Amount"],
+            "Discount_Amount",
         )
 
-        if values.isna().any():
+        if quantity <= ZERO:
+            raise ValueError("Quantity must be positive.")
+
+        if unit_price < ZERO:
+            raise ValueError("Unit_Price cannot be negative.")
+
+        gross_revenue = quantity * unit_price
+
+        if discount < ZERO or discount > gross_revenue:
             raise ValueError(
-                f"{column} contains missing or invalid numeric values."
+                "Discount_Amount is outside the allowed range."
             )
 
-        if not np.isfinite(values.to_numpy(dtype=float)).all():
-            raise ValueError(
-                f"{column} contains non-finite numeric values."
-            )
+        line_revenue = gross_revenue - discount
 
-        numeric_data[column] = values
+        if values["Transaction_Type"] == "Return":
+            line_revenue = -line_revenue
 
-    quantity = numeric_data["Quantity"]
-    unit_price = numeric_data["Unit_Price"]
-    discount = numeric_data["Discount_Amount"]
+        revenues.append(line_revenue)
 
-    if (quantity <= 0).any():
-        raise ValueError("Quantity must be positive.")
-
-    if (unit_price < 0).any():
-        raise ValueError("Unit_Price cannot be negative.")
-
-    gross_revenue = quantity * unit_price
-
-    if (discount < 0).any() or (discount > gross_revenue).any():
-        raise ValueError(
-            "Discount_Amount is outside the allowed range."
-        )
-
-    line_revenue = gross_revenue - discount
-
-    # Returns reduce revenue.
-    signed_revenue = line_revenue.where(
-        dataframe["Transaction_Type"].eq("Sale"),
-        -line_revenue,
+    return pd.Series(
+        revenues,
+        index=dataframe.index,
+        dtype="object",
+        name="Net_Revenue",
     )
 
-    return signed_revenue
+
+def _normalize_label(value: Any) -> str:
+    """Return a usable business label for grouping."""
+
+    if pd.isna(value) or str(value).strip() == "":
+        return "Unspecified"
+
+    return str(value).strip()
 
 
 def _top_performer(
@@ -132,30 +179,33 @@ def _top_performer(
     """
     Find the entity with the highest net revenue.
 
-    Missing labels are grouped under 'Unspecified'.
+    Ties retain the order in which groups first appear in the dataset.
+    Missing and blank labels are grouped under 'Unspecified'.
     """
 
-    grouped = (
-        dataframe.groupby(
-            group_column,
-            dropna=False,
-        )["Net_Revenue"]
-        .sum()
-        .sort_values(
-            ascending=False,
-            kind="stable",
-        )
-    )
+    grouped_revenue: dict[str, Decimal] = {}
 
-    if grouped.empty:
+    for label, revenue in zip(
+        dataframe[group_column],
+        dataframe["Net_Revenue"],
+    ):
+        normalized_label = _normalize_label(label)
+
+        if normalized_label not in grouped_revenue:
+            grouped_revenue[normalized_label] = ZERO
+
+        grouped_revenue[normalized_label] += revenue
+
+    if not grouped_revenue:
         return None
 
-    top_name = grouped.index[0]
+    top_name, top_revenue = max(
+        grouped_revenue.items(),
+        key=lambda item: item[1],
+    )
 
-    if pd.isna(top_name) or str(top_name).strip() == "":
-        top_name = "Unspecified"
-
-    top_revenue = float(grouped.iloc[0])
+    rounded_revenue = _round_decimal(top_revenue)
+    display_value = float(rounded_revenue)
 
     return {
         "type": insight_type,
@@ -163,29 +213,43 @@ def _top_performer(
         "message": (
             f"{top_name} generated the highest net revenue "
             f"among {group_column.replace('_', ' ').lower()} values: "
-            f"PKR {top_revenue:,.2f}."
+            f"PKR {display_value:,.2f}."
         ),
-        "value": round(top_revenue, 2),
+        "value": display_value,
+        "evidence": {
+            "group_column": group_column,
+            "group_value": top_name,
+            "net_revenue": display_value,
+            "currency": "PKR",
+            "calculation": (
+                "Sales line revenue minus returned line revenue; "
+                "line revenue is quantity multiplied by unit price "
+                "minus line discount."
+            ),
+            "ranking_basis": "net_revenue",
+        },
+        "recommendation": (
+            "Review this result alongside unit sales, inventory "
+            "availability and operating costs before making "
+            "stock or investment decisions."
+        ),
     }
 
 
-def analyze_sales_insights(dataframe: pd.DataFrame) -> list:
+def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
     """
-    Generate rule-based business insights from retail transactions.
-
-    Insights:
-    1. Top-performing product by net revenue.
-    2. Best-performing category by net revenue.
-    3. Best-performing region by net revenue.
-    4. Unit return rate.
-    5. Sales discount rate.
+    Generate five rule-based business insights from retail transactions.
 
     Assumptions:
-    - Dataset has passed Nexus BI data quality validation.
+    - The dataset has passed Nexus BI data-quality validation.
     - Each row represents one transaction line.
     - Quantity is positive for sales and returns.
     - Discount_Amount is the discount for that transaction line.
     - Returns reduce net revenue.
+    - Currency is PKR for the current Nexus BI retail dataset.
+
+    Note:
+    These insights measure net revenue, not profit.
     """
 
     # STEP 1: VALIDATE INPUT
@@ -201,13 +265,10 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list:
     ]
 
     if sales.empty:
-        raise ValueError(
-            "No sales transactions found."
-        )
+        raise ValueError("No sales transactions found.")
 
     # STEP 3: CALCULATE SIGNED NET REVENUE
-    df = dataframe.copy()
-
+    df = dataframe.copy(deep=True)
     df["Net_Revenue"] = _calculate_net_revenue(dataframe)
 
     insights = []
@@ -246,56 +307,105 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list:
         insights.append(region_insight)
 
     # STEP 7: UNIT RETURN RATE
-    total_sold_quantity = float(
-        pd.to_numeric(sales["Quantity"]).sum()
+    total_sold_quantity = sum(
+        (
+            _to_decimal(value, "Quantity")
+            for value in sales["Quantity"]
+        ),
+        ZERO,
     )
 
-    total_returned_quantity = float(
-        pd.to_numeric(returns["Quantity"]).sum()
+    total_returned_quantity = sum(
+        (
+            _to_decimal(value, "Quantity")
+            for value in returns["Quantity"]
+        ),
+        ZERO,
     )
 
     return_rate = (
-        total_returned_quantity / total_sold_quantity * 100
-        if total_sold_quantity > 0
-        else 0.0
+        total_returned_quantity / total_sold_quantity * ONE_HUNDRED
     )
+
+    rounded_return_rate = _round_decimal(
+        return_rate,
+        RATE_PLACES,
+    )
+
+    return_rate_value = float(rounded_return_rate)
 
     insights.append({
         "type": "return_rate",
         "title": "Unit return rate",
         "message": (
-            f"{return_rate:.2f}% of sold units were returned."
+            f"{return_rate_value:.2f}% of sold units were returned."
         ),
-        "value": round(return_rate, 2),
+        "value": return_rate_value,
+        "evidence": {
+            "total_sold_quantity": float(total_sold_quantity),
+            "total_returned_quantity": float(total_returned_quantity),
+            "return_rate_percentage": return_rate_value,
+            "calculation": (
+                "Total returned quantity / total sold quantity * 100."
+            ),
+        },
+        "recommendation": (
+            "Monitor return patterns and investigate product-level "
+            "reasons for returns before changing product or sales policies."
+        ),
     })
 
     # STEP 8: SALES DISCOUNT RATE
-    sales_quantity = pd.to_numeric(sales["Quantity"])
-    sales_unit_price = pd.to_numeric(sales["Unit_Price"])
-    sales_discount = pd.to_numeric(sales["Discount_Amount"])
+    sales_gross = ZERO
+    total_discount = ZERO
 
-    sales_gross = float(
-        (sales_quantity * sales_unit_price).sum()
-    )
+    for _, row in sales.iterrows():
+        quantity = _to_decimal(row["Quantity"], "Quantity")
+        unit_price = _to_decimal(row["Unit_Price"], "Unit_Price")
+        discount = _to_decimal(
+            row["Discount_Amount"],
+            "Discount_Amount",
+        )
 
-    total_discount = float(
-        sales_discount.sum()
-    )
+        sales_gross += quantity * unit_price
+        total_discount += discount
 
     discount_rate = (
-        total_discount / sales_gross * 100
-        if sales_gross > 0
-        else 0.0
+        total_discount / sales_gross * ONE_HUNDRED
+        if sales_gross > ZERO
+        else ZERO
     )
+
+    rounded_discount_rate = _round_decimal(
+        discount_rate,
+        RATE_PLACES,
+    )
+
+    discount_rate_value = float(rounded_discount_rate)
 
     insights.append({
         "type": "discount_rate",
         "title": "Sales discount rate",
         "message": (
             f"The business offered discounts equal to "
-            f"{discount_rate:.2f}% of gross sales."
+            f"{discount_rate_value:.2f}% of gross sales."
         ),
-        "value": round(discount_rate, 2),
+        "value": discount_rate_value,
+        "evidence": {
+            "gross_sales": float(_round_decimal(sales_gross)),
+            "total_sales_discount": float(
+                _round_decimal(total_discount)
+            ),
+            "discount_rate_percentage": discount_rate_value,
+            "currency": "PKR",
+            "calculation": (
+                "Total sales discounts / gross sales * 100."
+            ),
+        },
+        "recommendation": (
+            "Review discounts by product and period to understand "
+            "their effect on net revenue and sales performance."
+        ),
     })
 
     return insights
