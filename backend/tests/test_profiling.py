@@ -106,3 +106,51 @@ def test_empty_dataframe():
 
     assert report["row_count"] == 0
     assert report["column_count"] == 0
+
+
+# TEST 8: Infinite numeric values are excluded from statistics
+def test_infinite_numeric_values_are_json_safe():
+
+    dataframe = pd.DataFrame({
+        "Sales": [
+            100.0,
+            200.0,
+            float("inf"),
+            float("-inf"),
+        ]
+    })
+
+    report = profile_dataset(dataframe)
+
+    statistics = report["columns"][0]["statistics"]
+
+    assert statistics["min"] == 100.0
+    assert statistics["max"] == 200.0
+    assert statistics["mean"] == 150.0
+    assert statistics["median"] == 150.0
+
+    assert statistics["std"] == pytest.approx(70.710678)
+
+
+# TEST 9: All-missing numeric column
+def test_all_missing_numeric_column():
+
+    dataframe = pd.DataFrame({
+        "Sales": pd.Series(
+            [float("nan"), float("nan"), float("nan")],
+            dtype="float64",
+        )
+    })
+
+    report = profile_dataset(dataframe)
+
+    statistics = report["columns"][0]["statistics"]
+
+    assert report["row_count"] == 3
+    assert report["columns"][0]["missing_count"] == 3
+
+    assert statistics["min"] is None
+    assert statistics["max"] is None
+    assert statistics["mean"] is None
+    assert statistics["median"] is None
+    assert statistics["std"] is None

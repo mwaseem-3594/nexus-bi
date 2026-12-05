@@ -100,3 +100,46 @@ def test_path_is_directory(tmp_path):
 
     with pytest.raises(DataIngestionError):
         load_dataset(directory_path)
+# TEST 9: Normalize Excel Restocked values
+# TEST 9: Normalize Excel Restocked values
+def test_excel_restocked_values_are_normalized(tmp_path):
+
+    file_path = tmp_path / "restocked.xlsx"
+
+    dataframe = pd.DataFrame({
+        "Record_ID": [1, 2, 3, 4, 5],
+        "Restocked": [True, False, 1, 0, None]
+    })
+
+    dataframe.to_excel(file_path, index=False)
+
+    loaded = load_dataset(file_path)
+
+    assert len(loaded) == 5
+
+    assert loaded["Restocked"].iloc[0] == True
+    assert loaded["Restocked"].iloc[1] == False
+    assert loaded["Restocked"].iloc[2] == True
+    assert loaded["Restocked"].iloc[3] == False
+    assert pd.isna(loaded["Restocked"].iloc[4])
+
+
+# TEST 10: Normalize CSV Restocked values
+def test_csv_restocked_values_are_normalized(tmp_path):
+
+    file_path = tmp_path / "restocked.csv"
+
+    dataframe = pd.DataFrame({
+        "Restocked": [True, False, 1, 0]
+    })
+
+    dataframe.to_csv(file_path, index=False)
+
+    loaded = load_dataset(file_path)
+
+    assert loaded["Restocked"].tolist() == [
+        True,
+        False,
+        True,
+        False,
+    ]

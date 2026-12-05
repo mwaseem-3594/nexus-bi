@@ -1,7 +1,9 @@
 
 from pathlib import Path
+import numbers
 import zipfile
 
+import numpy as np
 import pandas as pd
 from openpyxl.utils.exceptions import InvalidFileException
 
@@ -16,6 +18,39 @@ class UnsupportedFileTypeError(DataIngestionError):
 
 class EmptyDatasetError(DataIngestionError):
     """Raised when a file contains no usable rows."""
+
+
+def normalize_restocked(value):
+    """
+    Normalize Boolean values from CSV and Excel files.
+
+    Recognized values:
+        True / 1 / "true" / "1"   -> True
+        False / 0 / "false" / "0" -> False
+
+    Missing and invalid values remain unchanged.
+    """
+
+    # Handle actual Boolean values.
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+
+    # Handle numeric values.
+    if isinstance(value, numbers.Real) and value in (0, 1):
+        return bool(value)
+
+    # Handle string values.
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+
+        if normalized in ("true", "1", "1.0"):
+            return True
+
+        if normalized in ("false", "0", "0.0"):
+            return False
+
+    # Keep missing or invalid values unchanged.
+    return value
 
 
 def load_dataset(
@@ -111,11 +146,17 @@ def load_dataset(
             f"Unable to read the file: {error}"
         ) from error
 
-    # 8. Check whether the dataset contains rows.
+    # 8. Normalize Restocked consistently for CSV and Excel.
+    if "Restocked" in dataframe.columns:
+        dataframe["Restocked"] = dataframe[
+            "Restocked"
+        ].map(normalize_restocked)
+
+    # 9. Check whether the dataset contains rows.
     if dataframe.empty:
         raise EmptyDatasetError(
             "The file contains no data rows."
         )
 
-    # 9. Return the loaded dataset.
+    # 10. Return the loaded dataset.
     return dataframe

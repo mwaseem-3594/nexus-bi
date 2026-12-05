@@ -1,4 +1,8 @@
-﻿import pandas as pd
+﻿
+import math
+
+import numpy as np
+import pandas as pd
 from pandas.api.types import (
     is_numeric_dtype,
     is_datetime64_any_dtype,
@@ -7,7 +11,12 @@ from pandas.api.types import (
 
 
 def _safe_value(value):
-    """Convert Pandas and NumPy values into Python values."""
+    """
+    Convert Pandas and NumPy values into JSON-safe Python values.
+
+    Missing and non-finite values become None.
+    Pandas timestamps become ISO-formatted strings.
+    """
 
     if pd.isna(value):
         return None
@@ -18,6 +27,9 @@ def _safe_value(value):
     if isinstance(value, pd.Timestamp):
         return value.isoformat()
 
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+
     return value
 
 
@@ -26,7 +38,18 @@ def profile_dataset(dataframe: pd.DataFrame) -> dict:
     Generate a structural and statistical profile
     of a Pandas DataFrame.
 
-    This function does not modify the original data.
+    Includes:
+    - Row count
+    - Column count
+    - Duplicate row count
+    - Missing values
+    - Unique values
+    - Numeric statistics
+    - Datetime statistics
+    - Boolean value counts
+    - Top categorical values
+
+    This function does not modify the original DataFrame.
     """
 
     if not isinstance(dataframe, pd.DataFrame):
@@ -43,17 +66,22 @@ def profile_dataset(dataframe: pd.DataFrame) -> dict:
 
         series = dataframe[column]
 
+        # Count missing values.
         missing_count = int(series.isna().sum())
 
+        # Calculate missing percentage.
         if row_count > 0:
             missing_percentage = round(
-                (missing_count / row_count) * 100, 2
+                (missing_count / row_count) * 100,
+                2,
             )
         else:
             missing_percentage = 0.0
 
+        # Count unique non-missing values.
         unique_count = int(series.nunique(dropna=True))
 
+        # Basic column information.
         column_info = {
             "column_name": str(column),
             "data_type": str(series.dtype),
@@ -62,21 +90,27 @@ def profile_dataset(dataframe: pd.DataFrame) -> dict:
             "unique_count": unique_count,
         }
 
-        # Numeric statistics
+        # 1. Numeric statistics.
         if (
             is_numeric_dtype(series)
             and not is_bool_dtype(series)
         ):
 
+            # Exclude positive and negative infinity.
+            finite_series = series.replace(
+                [np.inf, -np.inf],
+                np.nan,
+            )
+
             column_info["statistics"] = {
-                "min": _safe_value(series.min()),
-                "max": _safe_value(series.max()),
-                "mean": _safe_value(series.mean()),
-                "median": _safe_value(series.median()),
-                "std": _safe_value(series.std()),
+                "min": _safe_value(finite_series.min()),
+                "max": _safe_value(finite_series.max()),
+                "mean": _safe_value(finite_series.mean()),
+                "median": _safe_value(finite_series.median()),
+                "std": _safe_value(finite_series.std()),
             }
 
-        # Datetime statistics
+        # 2. Datetime statistics.
         elif is_datetime64_any_dtype(series):
 
             column_info["statistics"] = {
@@ -84,7 +118,7 @@ def profile_dataset(dataframe: pd.DataFrame) -> dict:
                 "maximum_date": _safe_value(series.max()),
             }
 
-        # Boolean statistics
+        # 3. Boolean statistics.
         elif is_bool_dtype(series):
 
             column_info["value_counts"] = [
@@ -97,7 +131,7 @@ def profile_dataset(dataframe: pd.DataFrame) -> dict:
                 ).head(5).items()
             ]
 
-        # Text and categorical statistics
+        # 4. Text and categorical statistics.
         else:
 
             column_info["top_values"] = [
@@ -112,6 +146,7 @@ def profile_dataset(dataframe: pd.DataFrame) -> dict:
 
         column_profiles.append(column_info)
 
+    # Final profiling report.
     report = {
         "row_count": row_count,
         "column_count": column_count,
