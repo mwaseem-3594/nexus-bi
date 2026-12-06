@@ -397,3 +397,447 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
     }
 
     return metrics
+
+
+def calculate_product_profitability(
+    dataframe: pd.DataFrame,
+) -> list[dict]:
+    """
+    Calculate financial profitability separately for each product.
+
+    Products are grouped by Product_ID, not Product_Name.
+    This ensures products with identical names but different IDs
+    remain separate.
+
+    Returns are attributed to the original sale's product using
+    Original_Line_ID.
+
+    Restocked return COGS is reversed using the original sale's
+    Cost_Price, not the return row's Cost_Price.
+
+    Products with zero or negative net revenue have no profit
+    margin percentage (None).
+
+    Assumptions:
+    - The input has already passed Nexus BI dataset validation.
+    - Each row represents one transaction line.
+    - Quantity is positive for sales and returns.
+    - Discount_Amount is the total discount per line.
+    - Returns reference an existing original sale.
+    - Return Product_ID must match the original sale's Product_ID.
+    - Restocked must be Boolean for return records.
+    - Tax and shipping are excluded.
+    - The input DataFrame is never modified.
+    """
+
+    # STEP 1: CHECK INPUT TYPE
+    if not isinstance(dataframe, pd.DataFrame):
+        raise TypeError("Input must be a Pandas DataFrame.")
+
+    # STEP 2: CHECK DUPLICATE COLUMN NAMES
+    if dataframe.columns.has_duplicates:
+        raise ValueError("Dataset contains duplicate column names.")
+
+    # STEP 3: CHECK REQUIRED COLUMNS
+    required_columns = (
+        METRIC_REQUIRED_COLUMNS
+        | {"Product_ID", "Product_Name"}
+    )
+
+    missing_columns = sorted(
+        required_columns - set(dataframe.columns)
+    )
+
+    if missing_columns:
+        raise ValueError(
+            f"Missing required product profitability columns: "
+            f"{missing_columns}"
+        )
+
+    # STEP 4: CHECK EMPTY DATASET
+    if dataframe.empty:
+        raise ValueError(
+            "Cannot calculate product profitability from an empty dataset."
+        )
+
+    # STEP 5: CHECK TRANSACTION TYPES
+    transaction_types = dataframe["Transaction_Type"]
+
+    if transaction_types.isna().any():
+        raise ValueError("Transaction_Type contains missing values.")
+
+    allowed_types = {"Sale", "Return"}
+
+    invalid_types = (
+        set(transaction_types.unique()) - allowed_types
+    )
+
+    if invalid_types:
+        raise ValueError(
+            "Transaction_Type must contain only 'Sale' and 'Return'."
+        )
+
+    # STEP 6: VALIDATE LINE IDENTIFIERS
+    normalized_line_ids = dataframe["Line_ID"].map(
+        _normalize_identifier
+    )
+
+    if normalized_line_ids.isna().any():
+        raise ValueError("Line_ID contains missing or empty values.")
+
+    if normalized_line_ids.duplicated(keep=False).any():
+        raise ValueError("Line_ID must be unique.")
+
+    # STEP 7: PREPARE ORIGINAL SALE INFORMATION
+    # Returns can appear before their original sale in the file.
+    # Therefore, prepare the complete sale lookup before processing rows.
+    sale_information_by_line_id: dict[str, dict] = {}
+
+    sale_positions = np.flatnonzero(
+        transaction_types.eq("Sale").to_numpy()
+    )
+
+    for position in sale_positions:
+        row_number = position + 2
+
+        line_id = normalized_line_ids.iloc[position]
+
+        original_line_id = _normalize_identifier(
+            dataframe["Original_Line_ID"].iloc[position]
+        )
+
+        if original_line_id is not None:
+            raise ValueError(
+                "Sale records must not have an Original_Line_ID "
+                f"at spreadsheet row {row_number}."
+            )
+
+        product_id = _normalize_identifier(
+            dataframe["Product_ID"].iloc[position]
+        )
+
+        if product_id is None:
+            raise ValueError(
+                "Sale records must have a valid Product_ID "
+                f"at spreadsheet row {row_number}."
+            )
+
+        raw_product_name = dataframe["Product_Name"].iloc[position]
+
+        if pd.isna(raw_product_name) or not str(raw_product_name).strip():
+            raise ValueError(
+                "Sale records must have a valid Product_Name "
+                f"at spreadsheet row {row_number}."
+            )
+
+        product_name = str(raw_product_name).strip()
+
+        original_cost = _to_decimal(
+            dataframe["Cost_Price"].iloc[position],
+            "Cost_Price",
+            row_number,
+        )
+
+        if original_cost < ZERO:
+            raise ValueError(
+                "Cost_Price cannot be negative "
+                f"at spreadsheet row {row_number}."
+            )
+
+        sale_information_by_line_id[line_id] = {
+            "product_id": product_id,
+            "product_name": product_name,
+            "cost_price": original_cost,
+        }
+
+    # STEP 8: INITIALIZE PRODUCT TOTALS
+    product_totals: dict[str, dict] = {}
+
+    def get_product_totals(
+        product_id: str,
+        product_name: str,
+    ) -> dict:
+        """Create or retrieve the financial totals for one product."""
+
+        if product_id not in product_totals:
+            product_totals[product_id] = {
+                "product_id": product_id,
+                "product_name": product_name,
+                "sales_line_count": 0,
+                "return_line_count": 0,
+                "quantity_sold": ZERO,
+                "quantity_returned": ZERO,
+                "sales_gross": ZERO,
+                "sales_discount": ZERO,
+                "gross_returns": ZERO,
+                "return_discount": ZERO,
+                "sales_cogs": ZERO,
+                "restocked_return_cost": ZERO,
+            }
+
+        return product_totals[product_id]
+
+    # STEP 9: PROCESS TRANSACTION ROWS
+    selected_columns = [
+        "Original_Line_ID",
+        "Transaction_Type",
+        "Quantity",
+        "Unit_Price",
+        "Cost_Price",
+        "Discount_Amount",
+        "Restocked",
+        "Product_ID",
+        "Product_Name",
+    ]
+
+    rows = dataframe.loc[:, selected_columns].itertuples(
+        index=False,
+        name=None,
+    )
+
+    for row_number, row in enumerate(rows, start=2):
+
+        (
+            original_line_id,
+            transaction_type,
+            raw_quantity,
+            raw_unit_price,
+            raw_cost_price,
+            raw_discount,
+            restocked,
+            raw_product_id,
+            raw_product_name,
+        ) = row
+
+        # STEP 10: VALIDATE NUMERIC VALUES
+        quantity = _to_decimal(
+            raw_quantity,
+            "Quantity",
+            row_number,
+        )
+
+        unit_price = _to_decimal(
+            raw_unit_price,
+            "Unit_Price",
+            row_number,
+        )
+
+        cost_price = _to_decimal(
+            raw_cost_price,
+            "Cost_Price",
+            row_number,
+        )
+
+        discount = _to_decimal(
+            raw_discount,
+            "Discount_Amount",
+            row_number,
+        )
+
+        if quantity <= ZERO:
+            raise ValueError(
+                f"Quantity must be positive at spreadsheet row {row_number}."
+            )
+
+        if unit_price < ZERO or cost_price < ZERO:
+            raise ValueError(
+                "Unit_Price and Cost_Price cannot be negative "
+                f"at spreadsheet row {row_number}."
+            )
+
+        line_gross = quantity * unit_price
+
+        if discount < ZERO or discount > line_gross:
+            raise ValueError(
+                "Discount_Amount is outside the allowed range "
+                f"at spreadsheet row {row_number}."
+            )
+
+        # STEP 11: PROCESS SALES
+        if transaction_type == "Sale":
+
+            product_id = _normalize_identifier(raw_product_id)
+
+            if product_id is None:
+                raise ValueError(
+                    "Sale records must have a valid Product_ID "
+                    f"at spreadsheet row {row_number}."
+                )
+
+            product_name = str(raw_product_name).strip()
+
+            product = get_product_totals(
+                product_id,
+                product_name,
+            )
+
+            product["sales_line_count"] += 1
+
+            product["quantity_sold"] += quantity
+
+            product["sales_gross"] += line_gross
+
+            product["sales_discount"] += discount
+
+            product["sales_cogs"] += quantity * cost_price
+
+        # STEP 12: PROCESS RETURNS
+        elif transaction_type == "Return":
+
+            if not isinstance(restocked, (bool, np.bool_)):
+                raise ValueError(
+                    "Return records must have a Boolean Restocked value "
+                    f"at spreadsheet row {row_number}."
+                )
+
+            normalized_original_id = _normalize_identifier(
+                original_line_id
+            )
+
+            if normalized_original_id is None:
+                raise ValueError(
+                    "Return records must reference an original sale "
+                    f"at spreadsheet row {row_number}."
+                )
+
+            original_sale = sale_information_by_line_id.get(
+                normalized_original_id
+            )
+
+            if original_sale is None:
+                raise ValueError(
+                    "Return references an original sale line that "
+                    f"does not exist at spreadsheet row {row_number}."
+                )
+
+            original_product_id = original_sale["product_id"]
+
+            return_product_id = _normalize_identifier(
+                raw_product_id
+            )
+
+            if return_product_id != original_product_id:
+                raise ValueError(
+                    "Return Product_ID must match the original sale's "
+                    f"Product_ID at spreadsheet row {row_number}."
+                )
+
+            # Attribute the return to the original sale's product.
+            product = get_product_totals(
+                original_product_id,
+                original_sale["product_name"],
+            )
+
+            product["return_line_count"] += 1
+
+            product["quantity_returned"] += quantity
+
+            product["gross_returns"] += line_gross
+
+            product["return_discount"] += discount
+
+            # Reverse COGS only when returned inventory is restocked.
+            # Use the original sale's cost price.
+            if bool(restocked):
+                original_unit_cost = original_sale["cost_price"]
+
+                product["restocked_return_cost"] += (
+                    quantity * original_unit_cost
+                )
+
+    # STEP 13: CALCULATE PROFITABILITY FOR EACH PRODUCT
+    results = []
+
+    for product in product_totals.values():
+
+        sales_revenue = (
+            product["sales_gross"]
+            - product["sales_discount"]
+        )
+
+        net_returns = (
+            product["gross_returns"]
+            - product["return_discount"]
+        )
+
+        net_revenue = sales_revenue - net_returns
+
+        net_cogs = (
+            product["sales_cogs"]
+            - product["restocked_return_cost"]
+        )
+
+        gross_profit = net_revenue - net_cogs
+
+        # A margin is not meaningful when net revenue is zero
+        # or negative.
+        if net_revenue > ZERO:
+            margin = (
+                gross_profit
+                / net_revenue
+                * Decimal("100")
+            )
+
+            margin = float(
+                margin.quantize(
+                    FOUR_DECIMALS,
+                    rounding=ROUND_HALF_UP,
+                )
+            )
+        else:
+            margin = None
+
+        # STEP 14: BUILD PRODUCT RESULT
+        result = {
+            "product_id": product["product_id"],
+
+            "product_name": product["product_name"],
+
+            "currency": "PKR",
+
+            "sales_line_count": product["sales_line_count"],
+
+            "return_line_count": product["return_line_count"],
+
+            "quantity_sold": float(product["quantity_sold"]),
+
+            "quantity_returned": float(
+                product["quantity_returned"]
+            ),
+
+            "sales_gross": _money(product["sales_gross"]),
+
+            "sales_discount": _money(
+                product["sales_discount"]
+            ),
+
+            "sales_revenue": _money(sales_revenue),
+
+            "gross_returns": _money(
+                product["gross_returns"]
+            ),
+
+            "return_discount": _money(
+                product["return_discount"]
+            ),
+
+            "net_returns": _money(net_returns),
+
+            "net_revenue": _money(net_revenue),
+
+            "sales_cogs": _money(product["sales_cogs"]),
+
+            "restocked_return_cost": _money(
+                product["restocked_return_cost"]
+            ),
+
+            "net_cogs": _money(net_cogs),
+
+            "gross_profit": _money(gross_profit),
+
+            "gross_profit_margin_percentage": margin,
+        }
+
+        results.append(result)
+
+    return results

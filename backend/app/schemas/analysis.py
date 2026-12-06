@@ -1,4 +1,5 @@
-﻿from typing import Literal
+﻿
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -6,9 +7,14 @@ from backend.app.schemas.profiling import DatasetProfileSchema
 from backend.app.schemas.validation import DatasetValidationSchema
 from backend.app.schemas.metrics import SalesMetricsSchema
 from backend.app.schemas.insights import BusinessInsightSchema
+from backend.app.schemas.product_profitability import (
+    ProductProfitabilitySchema,
+)
 
 
 class DatasetAnalysisResponse(BaseModel):
+    """Complete analysis response returned by Nexus BI."""
+
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["success", "failed"]
@@ -18,6 +24,9 @@ class DatasetAnalysisResponse(BaseModel):
     validation: DatasetValidationSchema
 
     metrics: SalesMetricsSchema | None = None
+
+    product_profitability: list[ProductProfitabilitySchema] | None = None
+
     insights: list[BusinessInsightSchema] | None = None
 
     file_name: str | None = None

@@ -36,12 +36,6 @@ EXPECTED_FINANCIAL_METRICS = EXPECTED_DATA["financial_metrics"]
 # REFERENCE METRIC NAME MAPPING
 # --------------------------------------------------
 
-# The reference JSON and the actual metrics calculator
-# use slightly different names for some metrics.
-#
-# We map the reference names to the calculator names.
-# We do not change the production financial formulas.
-
 REFERENCE_TO_ACTUAL_METRIC = {
     "sales_gross": "sales_gross",
     "sales_discount": "sales_discount",
@@ -75,6 +69,9 @@ def test_clean_csv_complete_analysis():
     assert result["validation"]["status"] == "passed"
 
     assert result["metrics"] is not None
+    assert result["product_profitability"] is not None
+    assert len(result["product_profitability"]) > 0
+
     assert len(result["insights"]) == 5
 
 
@@ -95,6 +92,9 @@ def test_clean_excel_complete_analysis():
     assert result["validation"]["status"] == "passed"
 
     assert result["metrics"] is not None
+    assert result["product_profitability"] is not None
+    assert len(result["product_profitability"]) > 0
+
     assert len(result["insights"]) == 5
 
 
@@ -119,10 +119,8 @@ def test_financial_metrics_match_reference(file_name):
 
     actual_metrics = result["metrics"]
 
-    # Check currency.
     assert actual_metrics["currency"] == EXPECTED_DATA["currency"]
 
-    # Compare every reference metric with its actual calculator key.
     for reference_name, actual_name in REFERENCE_TO_ACTUAL_METRIC.items():
 
         expected_value = float(
@@ -131,7 +129,6 @@ def test_financial_metrics_match_reference(file_name):
 
         actual_value = actual_metrics[actual_name]
 
-        # Use tighter tolerance for percentage values.
         tolerance = (
             0.0001
             if reference_name == "profit_margin_percent"
@@ -149,7 +146,7 @@ def test_financial_metrics_match_reference(file_name):
 
 
 # --------------------------------------------------
-# TEST 4: CSV AND EXCEL RESULTS MUST MATCH
+# TEST 4: CSV AND EXCEL FINANCIAL CONSISTENCY
 # --------------------------------------------------
 
 def test_csv_and_excel_financial_consistency():
@@ -168,10 +165,8 @@ def test_csv_and_excel_financial_consistency():
     csv_metrics = csv_result["metrics"]
     excel_metrics = excel_result["metrics"]
 
-    # Both formats must produce the same metric structure.
     assert csv_metrics.keys() == excel_metrics.keys()
 
-    # Compare all financial metrics.
     for actual_name in REFERENCE_TO_ACTUAL_METRIC.values():
 
         assert csv_metrics[actual_name] == pytest.approx(
@@ -194,6 +189,7 @@ def test_messy_csv_stops_analysis():
     assert result["validation"]["status"] == "failed"
 
     assert result["metrics"] is None
+    assert result["product_profitability"] is None
     assert result["insights"] is None
 
 
@@ -211,4 +207,81 @@ def test_messy_excel_stops_analysis():
     assert result["validation"]["status"] == "failed"
 
     assert result["metrics"] is None
+    assert result["product_profitability"] is None
     assert result["insights"] is None
+
+
+# --------------------------------------------------
+# TEST 7: CSV AND EXCEL PRODUCT PROFITABILITY
+# --------------------------------------------------
+
+def test_csv_and_excel_product_profitability_consistency():
+
+    csv_result = analyze_file(
+        DATA_FOLDER / "retail_sales_clean.csv"
+    )
+
+    excel_result = analyze_file(
+        DATA_FOLDER / "retail_sales_clean.xlsx"
+    )
+
+    assert csv_result["status"] == "success"
+    assert excel_result["status"] == "success"
+
+    csv_products = {
+        item["product_id"]: item
+        for item in csv_result["product_profitability"]
+    }
+
+    excel_products = {
+        item["product_id"]: item
+        for item in excel_result["product_profitability"]
+    }
+
+    assert csv_products.keys() == excel_products.keys()
+
+    numeric_fields = [
+        "sales_line_count",
+        "return_line_count",
+        "quantity_sold",
+        "quantity_returned",
+        "sales_gross",
+        "sales_discount",
+        "sales_revenue",
+        "gross_returns",
+        "return_discount",
+        "net_returns",
+        "net_revenue",
+        "sales_cogs",
+        "restocked_return_cost",
+        "net_cogs",
+        "gross_profit",
+        "gross_profit_margin_percentage",
+    ]
+
+    for product_id in csv_products:
+
+        csv_product = csv_products[product_id]
+        excel_product = excel_products[product_id]
+
+        assert (
+            csv_product["product_name"]
+            == excel_product["product_name"]
+        )
+
+        for field in numeric_fields:
+
+            csv_value = csv_product[field]
+            excel_value = excel_product[field]
+
+            if csv_value is None or excel_value is None:
+                assert csv_value is excel_value
+
+            else:
+                assert csv_value == pytest.approx(
+                    excel_value,
+                    abs=0.01,
+                ), (
+                    f"Product {product_id}: "
+                    f"{field} differs between CSV and Excel."
+                )

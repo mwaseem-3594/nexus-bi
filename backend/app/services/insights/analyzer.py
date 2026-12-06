@@ -1,4 +1,4 @@
-
+﻿
 """Rule-based business insights for Nexus BI retail transactions.
 
 All financial calculations use Decimal to reduce floating-point errors.
