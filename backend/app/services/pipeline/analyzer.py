@@ -13,6 +13,8 @@ from backend.app.services.metrics.calculator import (
     calculate_category_profitability,
 )
 
+from backend.app.services.growth.analyzer import calculate_sales_growth
+
 from backend.app.services.insights.analyzer import analyze_sales_insights
 
 
@@ -23,6 +25,7 @@ def _failed_result(
     metrics=None,
     product_profitability=None,
     category_profitability=None,
+    sales_growth=None,
     insights=None,
 ) -> dict:
     """Create a consistent failed-analysis response."""
@@ -35,6 +38,7 @@ def _failed_result(
         "metrics": metrics,
         "product_profitability": product_profitability,
         "category_profitability": category_profitability,
+        "sales_growth": sales_growth,
         "insights": insights,
     }
 
@@ -50,8 +54,9 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
     4. Calculate overall financial metrics.
     5. Calculate product profitability.
     6. Calculate category profitability.
-    7. Generate business and profitability insights.
-    8. Return the complete analysis.
+    7. Calculate sales growth analytics.
+    8. Generate business and profitability insights.
+    9. Return the complete analysis.
     """
 
     if not isinstance(dataframe, pd.DataFrame):
@@ -111,7 +116,21 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
             product_profitability=product_profitability,
         )
 
-    # STEP 7: GENERATE BUSINESS AND PROFITABILITY INSIGHTS
+    # STEP 7: CALCULATE SALES GROWTH ANALYTICS
+    try:
+        sales_growth = calculate_sales_growth(dataframe)
+
+    except (ValueError, TypeError) as error:
+        return _failed_result(
+            message=f"Sales growth calculation failed: {error}",
+            profile=profile,
+            validation=validation,
+            metrics=metrics,
+            product_profitability=product_profitability,
+            category_profitability=category_profitability,
+        )
+
+    # STEP 8: GENERATE BUSINESS AND PROFITABILITY INSIGHTS
     try:
         insights = analyze_sales_insights(
             dataframe,
@@ -127,9 +146,10 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
             metrics=metrics,
             product_profitability=product_profitability,
             category_profitability=category_profitability,
+            sales_growth=sales_growth,
         )
 
-    # STEP 8: RETURN COMPLETE ANALYSIS
+    # STEP 9: RETURN COMPLETE ANALYSIS
     return {
         "status": "success",
         "message": "Nexus BI analysis completed successfully.",
@@ -138,6 +158,7 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
         "metrics": metrics,
         "product_profitability": product_profitability,
         "category_profitability": category_profitability,
+        "sales_growth": sales_growth,
         "insights": insights,
     }
 

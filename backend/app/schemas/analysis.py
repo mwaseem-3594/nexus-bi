@@ -7,11 +7,17 @@ from backend.app.schemas.profiling import DatasetProfileSchema
 from backend.app.schemas.validation import DatasetValidationSchema
 from backend.app.schemas.metrics import SalesMetricsSchema
 from backend.app.schemas.insights import BusinessInsightSchema
+
 from backend.app.schemas.product_profitability import (
     ProductProfitabilitySchema,
 )
+
 from backend.app.schemas.category_profitability import (
     CategoryProfitabilitySchema,
+)
+
+from backend.app.schemas.growth import (
+    SalesGrowthAnalyticsSchema,
 )
 
 
@@ -31,6 +37,9 @@ class DatasetAnalysisResponse(BaseModel):
     product_profitability: list[ProductProfitabilitySchema] | None = None
 
     category_profitability: list[CategoryProfitabilitySchema] | None = None
+
+    # Sales Growth Analytics
+    sales_growth: SalesGrowthAnalyticsSchema | None = None
 
     insights: list[BusinessInsightSchema] | None = None
 

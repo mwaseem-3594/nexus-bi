@@ -1,5 +1,4 @@
-﻿
-import logging
+﻿import logging
 from pathlib import Path
 from uuid import uuid4
 
@@ -321,41 +320,39 @@ def _mock_successful_analysis():
             "warnings": [],
         },
         "metrics": {
-          "currency": "PKR",
+            "currency": "PKR",
+            "transaction_line_count": 2,
+            "sales_line_count": 2,
+            "return_line_count": 0,
+            "total_orders": 2,
 
-          "transaction_line_count": 2,
-          "sales_line_count": 2,
-          "return_line_count": 0,
-          "total_orders": 2,
+            # Quantity KPIs
+            "quantity_sold": 2.0,
+            "quantity_returned": 0.0,
+            "net_quantity_sold": 2.0,
 
-           # Quantity KPIs
-          "quantity_sold": 2.0,
-          "quantity_returned": 0.0,
-          "net_quantity_sold": 2.0,
+            # Revenue KPIs
+            "sales_gross": 30.0,
+            "sales_discount": 0.0,
+            "sales_revenue": 30.0,
+            "gross_returns": 0.0,
+            "return_discount": 0.0,
+            "net_returns": 0.0,
+            "net_revenue": 30.0,
 
-           # Revenue KPIs
-          "sales_gross": 30.0,
-          "sales_discount": 0.0,
-          "sales_revenue": 30.0,
+            # Cost and profitability KPIs
+            "sales_cogs": 0.0,
+            "restocked_return_cost": 0.0,
+            "net_cogs": 0.0,
+            "gross_profit": 30.0,
 
-          "gross_returns": 0.0,
-          "return_discount": 0.0,
-          "net_returns": 0.0,
-          "net_revenue": 30.0,
+            # Performance percentages
+            "profit_margin_percentage": 100.0,
+            "return_rate_percentage": 0.0,
+            "discount_rate_percentage": 0.0,
 
-          # Cost and profitability KPIs
-          "sales_cogs": 0.0,
-          "restocked_return_cost": 0.0,
-          "net_cogs": 0.0,
-          "gross_profit": 30.0,
-
-          # Performance percentages
-          "profit_margin_percentage": 100.0,
-          "return_rate_percentage": 0.0,
-          "discount_rate_percentage": 0.0,
-
-         # Order KPIs
-          "average_order_value": 15.0,
+            # Order KPIs
+            "average_order_value": 15.0,
         },
         "insights": [],
     }
@@ -565,6 +562,39 @@ def test_real_temporary_dataset_analysis(client):
     assert metrics["sales_cogs"] == 120
     assert metrics["gross_profit"] == 70
 
+    # Sales Growth Analytics
+    growth = data["sales_growth"]
+
+    assert growth is not None
+    assert growth["currency"] == "PKR"
+
+    # Daily revenue
+    assert len(growth["daily_revenue"]) == 1
+
+    daily_point = growth["daily_revenue"][0]
+
+    assert daily_point["date"] == "2025-01-01"
+    assert daily_point["net_revenue"] == 190
+
+    # Monthly revenue
+    assert len(growth["monthly_revenue"]) == 1
+
+    monthly_point = growth["monthly_revenue"][0]
+
+    assert monthly_point["month"] == "2025-01-01"
+    assert monthly_point["net_revenue"] == 190
+
+    # No previous month exists in this dataset
+    assert monthly_point["previous_month_revenue"] is None
+    assert monthly_point["revenue_change"] is None
+    assert monthly_point["growth_percentage"] is None
+
+    # Best-performing month
+    best_month = growth["best_performing_month"]
+
+    assert best_month["month"] == "2025-01-01"
+    assert best_month["net_revenue"] == 190
+
     assert data["file_name"] == "retail_sales.csv"
     assert data["file_size_bytes"] > 0
 
@@ -618,6 +648,39 @@ def test_real_stored_dataset_analysis(client):
     assert metrics["sales_gross"] == 200
     assert metrics["sales_revenue"] == 190
     assert metrics["gross_profit"] == 70
+
+    # Sales Growth Analytics
+    growth = data["sales_growth"]
+
+    assert growth is not None
+    assert growth["currency"] == "PKR"
+
+    # Daily revenue
+    assert len(growth["daily_revenue"]) == 1
+
+    daily_point = growth["daily_revenue"][0]
+
+    assert daily_point["date"] == "2025-01-01"
+    assert daily_point["net_revenue"] == 190
+
+    # Monthly revenue
+    assert len(growth["monthly_revenue"]) == 1
+
+    monthly_point = growth["monthly_revenue"][0]
+
+    assert monthly_point["month"] == "2025-01-01"
+    assert monthly_point["net_revenue"] == 190
+
+    # No previous month exists in this dataset
+    assert monthly_point["previous_month_revenue"] is None
+    assert monthly_point["revenue_change"] is None
+    assert monthly_point["growth_percentage"] is None
+
+    # Best-performing month
+    best_month = growth["best_performing_month"]
+
+    assert best_month["month"] == "2025-01-01"
+    assert best_month["net_revenue"] == 190
 
 
 # --------------------------------------------------
