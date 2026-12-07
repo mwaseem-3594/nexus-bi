@@ -1,4 +1,4 @@
-
+﻿
 import json
 from pathlib import Path
 
@@ -72,7 +72,7 @@ def test_clean_csv_complete_analysis():
     assert result["product_profitability"] is not None
     assert len(result["product_profitability"]) > 0
 
-    assert len(result["insights"]) == 5
+    assert len(result["insights"]) == 11
 
 
 # --------------------------------------------------
@@ -95,7 +95,7 @@ def test_clean_excel_complete_analysis():
     assert result["product_profitability"] is not None
     assert len(result["product_profitability"]) > 0
 
-    assert len(result["insights"]) == 5
+    assert len(result["insights"]) == 11
 
 
 # --------------------------------------------------
@@ -285,3 +285,4 @@ def test_csv_and_excel_product_profitability_consistency():
                     f"Product {product_id}: "
                     f"{field} differs between CSV and Excel."
                 )
+

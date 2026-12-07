@@ -10,6 +10,7 @@ from backend.app.services.validation.validator import validate_dataset
 from backend.app.services.metrics.calculator import (
     calculate_sales_metrics,
     calculate_product_profitability,
+    calculate_category_profitability,
 )
 
 from backend.app.services.insights.analyzer import analyze_sales_insights
@@ -21,6 +22,7 @@ def _failed_result(
     validation: dict,
     metrics=None,
     product_profitability=None,
+    category_profitability=None,
     insights=None,
 ) -> dict:
     """Create a consistent failed-analysis response."""
@@ -32,6 +34,7 @@ def _failed_result(
         "validation": validation,
         "metrics": metrics,
         "product_profitability": product_profitability,
+        "category_profitability": category_profitability,
         "insights": insights,
     }
 
@@ -44,10 +47,10 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
     1. Check input.
     2. Profile the dataset.
     3. Validate the dataset.
-    4. Stop if validation fails.
-    5. Calculate overall financial metrics.
-    6. Calculate product-level profitability.
-    7. Generate business insights.
+    4. Calculate overall financial metrics.
+    5. Calculate product profitability.
+    6. Calculate category profitability.
+    7. Generate business and profitability insights.
     8. Return the complete analysis.
     """
 
@@ -93,9 +96,28 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
             metrics=metrics,
         )
 
-    # STEP 6: GENERATE BUSINESS INSIGHTS
+    # STEP 6: CALCULATE CATEGORY-LEVEL PROFITABILITY
     try:
-        insights = analyze_sales_insights(dataframe)
+        category_profitability = calculate_category_profitability(
+            dataframe
+        )
+
+    except (ValueError, TypeError) as error:
+        return _failed_result(
+            message=f"Category profitability calculation failed: {error}",
+            profile=profile,
+            validation=validation,
+            metrics=metrics,
+            product_profitability=product_profitability,
+        )
+
+    # STEP 7: GENERATE BUSINESS AND PROFITABILITY INSIGHTS
+    try:
+        insights = analyze_sales_insights(
+            dataframe,
+            product_profitability=product_profitability,
+            category_profitability=category_profitability,
+        )
 
     except (ValueError, TypeError) as error:
         return _failed_result(
@@ -104,9 +126,10 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
             validation=validation,
             metrics=metrics,
             product_profitability=product_profitability,
+            category_profitability=category_profitability,
         )
 
-    # STEP 7: RETURN COMPLETE ANALYSIS
+    # STEP 8: RETURN COMPLETE ANALYSIS
     return {
         "status": "success",
         "message": "Nexus BI analysis completed successfully.",
@@ -114,6 +137,7 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
         "validation": validation,
         "metrics": metrics,
         "product_profitability": product_profitability,
+        "category_profitability": category_profitability,
         "insights": insights,
     }
 
@@ -132,16 +156,12 @@ def analyze_file(file_path: str | Path, sheet_name=0) -> dict:
 
     file_path = Path(file_path)
 
-    # STEP 1: LOAD DATASET
     dataframe = load_dataset(
         file_path,
         sheet_name=sheet_name,
     )
 
-    # STEP 2: RUN ANALYSIS
     result = analyze_dataframe(dataframe)
-
-    # STEP 3: ADD SOURCE FILENAME
     result["file_name"] = file_path.name
 
     return result

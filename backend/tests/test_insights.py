@@ -560,3 +560,376 @@ def test_insights_preserve_original_output_fields():
 
     for insight in insights:
         assert required_fields.issubset(insight.keys())
+
+# =========================================================
+# 8. ADVANCED PROFITABILITY INSIGHT TESTS
+# =========================================================
+
+def make_product_profitability():
+    """Create controlled product profitability records."""
+
+    return [
+        {
+            "product_id": "P001",
+            "product_name": "Product A",
+            "gross_profit": 100.0,
+            "currency": "PKR",
+        },
+        {
+            "product_id": "P002",
+            "product_name": "Product B",
+            "gross_profit": 300.0,
+            "currency": "PKR",
+        },
+        {
+            "product_id": "P003",
+            "product_name": "Product C",
+            "gross_profit": 200.0,
+            "currency": "PKR",
+        },
+    ]
+
+
+def make_category_profitability():
+    """Create controlled category profitability records."""
+
+    return [
+        {
+            "category": "Electronics",
+            "gross_profit": 800.0,
+            "currency": "PKR",
+        },
+        {
+            "category": "Groceries",
+            "gross_profit": 250.0,
+            "currency": "PKR",
+        },
+        {
+            "category": "Accessories",
+            "gross_profit": 500.0,
+            "currency": "PKR",
+        },
+    ]
+
+
+def generate_profitability_insights(
+    product_records=None,
+    category_records=None,
+):
+    """Generate insights using controlled profitability records."""
+
+    if product_records is None:
+        product_records = make_product_profitability()
+
+    if category_records is None:
+        category_records = make_category_profitability()
+
+    return analyze_sales_insights(
+        make_test_dataframe(),
+        product_profitability=product_records,
+        category_profitability=category_records,
+    )
+
+
+def test_all_eleven_insights_are_generated():
+
+    insights = generate_profitability_insights()
+
+    assert len(insights) == 11
+
+    expected_types = {
+        "top_product",
+        "top_category",
+        "top_region",
+        "return_rate",
+        "discount_rate",
+        "most_profitable_product",
+        "least_profitable_product",
+        "most_profitable_category",
+        "least_profitable_category",
+        "loss_making_products",
+        "loss_making_categories",
+    }
+
+    actual_types = {
+        insight["type"]
+        for insight in insights
+    }
+
+    assert actual_types == expected_types
+
+
+def test_most_profitable_product_is_selected_by_gross_profit():
+
+    insights = generate_profitability_insights()
+
+    insight = get_insight(
+        insights,
+        "most_profitable_product",
+    )
+
+    assert insight["evidence"]["product_id"] == "P002"
+    assert insight["evidence"]["product_name"] == "Product B"
+    assert insight["value"] == 300.0
+    assert insight["evidence"]["ranking_basis"] == "gross_profit"
+
+
+def test_least_profitable_product_is_selected_by_gross_profit():
+
+    insights = generate_profitability_insights()
+
+    insight = get_insight(
+        insights,
+        "least_profitable_product",
+    )
+
+    assert insight["evidence"]["product_id"] == "P001"
+    assert insight["evidence"]["product_name"] == "Product A"
+    assert insight["value"] == 100.0
+
+
+def test_most_profitable_category_is_selected():
+
+    insights = generate_profitability_insights()
+
+    insight = get_insight(
+        insights,
+        "most_profitable_category",
+    )
+
+    assert insight["evidence"]["category"] == "Electronics"
+    assert insight["value"] == 800.0
+
+
+def test_least_profitable_category_is_selected():
+
+    insights = generate_profitability_insights()
+
+    insight = get_insight(
+        insights,
+        "least_profitable_category",
+    )
+
+    assert insight["evidence"]["category"] == "Groceries"
+    assert insight["value"] == 250.0
+
+
+def test_loss_making_products_are_detected():
+
+    products = [
+        {
+            "product_id": "P001",
+            "product_name": "Product A",
+            "gross_profit": 100.0,
+            "currency": "PKR",
+        },
+        {
+            "product_id": "P002",
+            "product_name": "Product B",
+            "gross_profit": -50.0,
+            "currency": "PKR",
+        },
+        {
+            "product_id": "P003",
+            "product_name": "Product C",
+            "gross_profit": -25.0,
+            "currency": "PKR",
+        },
+    ]
+
+    insights = generate_profitability_insights(
+        product_records=products,
+    )
+
+    insight = get_insight(
+        insights,
+        "loss_making_products",
+    )
+
+    assert insight["value"] == 2
+    assert insight["evidence"]["loss_making_count"] == 2
+
+    loss_ids = {
+        item["product_id"]
+        for item in insight["evidence"]["entities"]
+    }
+
+    assert loss_ids == {"P002", "P003"}
+
+
+def test_loss_making_categories_are_detected():
+
+    categories = [
+        {
+            "category": "Electronics",
+            "gross_profit": 800.0,
+            "currency": "PKR",
+        },
+        {
+            "category": "Groceries",
+            "gross_profit": -150.0,
+            "currency": "PKR",
+        },
+        {
+            "category": "Accessories",
+            "gross_profit": -50.0,
+            "currency": "PKR",
+        },
+    ]
+
+    insights = generate_profitability_insights(
+        category_records=categories,
+    )
+
+    insight = get_insight(
+        insights,
+        "loss_making_categories",
+    )
+
+    assert insight["value"] == 2
+
+    loss_categories = {
+        item["category"]
+        for item in insight["evidence"]["entities"]
+    }
+
+    assert loss_categories == {"Groceries", "Accessories"}
+
+
+def test_no_loss_making_entities_are_reported():
+
+    insights = generate_profitability_insights()
+
+    products = get_insight(
+        insights,
+        "loss_making_products",
+    )
+
+    categories = get_insight(
+        insights,
+        "loss_making_categories",
+    )
+
+    assert products["value"] == 0
+    assert products["evidence"]["entities"] == []
+    assert "No products have negative gross profit" in products["message"]
+
+    assert categories["value"] == 0
+    assert categories["evidence"]["entities"] == []
+    assert "No categories have negative gross profit" in categories["message"]
+
+
+def test_different_product_ids_with_same_name_remain_separate():
+
+    products = [
+        {
+            "product_id": "P001",
+            "product_name": "Smartphone",
+            "gross_profit": 100.0,
+            "currency": "PKR",
+        },
+        {
+            "product_id": "P002",
+            "product_name": "Smartphone",
+            "gross_profit": 500.0,
+            "currency": "PKR",
+        },
+    ]
+
+    insights = generate_profitability_insights(
+        product_records=products,
+    )
+
+    most_profitable = get_insight(
+        insights,
+        "most_profitable_product",
+    )
+
+    least_profitable = get_insight(
+        insights,
+        "least_profitable_product",
+    )
+
+    assert most_profitable["evidence"]["product_id"] == "P002"
+    assert least_profitable["evidence"]["product_id"] == "P001"
+
+    assert most_profitable["value"] == 500.0
+    assert least_profitable["value"] == 100.0
+
+
+def test_exactly_one_loss_making_product_uses_singular_grammar():
+
+    products = [
+        {
+            "product_id": "P001",
+            "product_name": "Product A",
+            "gross_profit": -50.0,
+            "currency": "PKR",
+        },
+        {
+            "product_id": "P002",
+            "product_name": "Product B",
+            "gross_profit": 200.0,
+            "currency": "PKR",
+        },
+    ]
+
+    insights = generate_profitability_insights(
+        product_records=products,
+    )
+
+    insight = get_insight(
+        insights,
+        "loss_making_products",
+    )
+
+    assert insight["value"] == 1
+    assert insight["message"] == (
+        "1 product has negative gross profit."
+    )
+
+
+@pytest.mark.parametrize(
+    "product_records,category_records",
+    [
+        ([], make_category_profitability()),
+        (make_product_profitability(), []),
+    ],
+)
+def test_empty_profitability_records_are_rejected(
+    product_records,
+    category_records,
+):
+
+    with pytest.raises(
+        ValueError,
+        match="No .* profitability records were provided",
+    ):
+        generate_profitability_insights(
+            product_records=product_records,
+            category_records=category_records,
+        )
+
+
+def test_profitability_insights_include_evidence_and_recommendations():
+
+    insights = generate_profitability_insights()
+
+    profitability_types = {
+        "most_profitable_product",
+        "least_profitable_product",
+        "most_profitable_category",
+        "least_profitable_category",
+        "loss_making_products",
+        "loss_making_categories",
+    }
+
+    for insight in insights:
+        if insight["type"] not in profitability_types:
+            continue
+
+        assert isinstance(insight["evidence"], dict)
+        assert insight["evidence"]
+
+        assert isinstance(insight["recommendation"], str)
+        assert insight["recommendation"].strip()

@@ -1,9 +1,8 @@
 ﻿
 """Rule-based business insights for Nexus BI retail transactions.
 
-All financial calculations use Decimal to reduce floating-point errors.
-The module remains independent of the full metrics calculator so it can
-also analyze lightweight DataFrames.
+Financial calculations use Decimal to reduce floating-point errors.
+Profitability insights reuse results from the existing financial calculators.
 """
 
 from __future__ import annotations
@@ -30,6 +29,11 @@ ZERO = Decimal("0")
 ONE_HUNDRED = Decimal("100")
 MONEY_PLACES = Decimal("0.01")
 RATE_PLACES = Decimal("0.01")
+
+ENTITY_PLURALS = {
+    "product": "products",
+    "category": "categories",
+}
 
 
 def _to_decimal(value: Any, column: str) -> Decimal:
@@ -58,12 +62,9 @@ def _round_decimal(
     value: Decimal,
     places: Decimal = MONEY_PLACES,
 ) -> Decimal:
-    """Round a Decimal using standard financial half-up rounding."""
+    """Round a Decimal using financial half-up rounding."""
 
-    return value.quantize(
-        places,
-        rounding=ROUND_HALF_UP,
-    )
+    return value.quantize(places, rounding=ROUND_HALF_UP)
 
 
 def _validate_input(dataframe: pd.DataFrame) -> None:
@@ -106,28 +107,15 @@ def _validate_input(dataframe: pd.DataFrame) -> None:
 def _calculate_net_revenue(
     dataframe: pd.DataFrame,
 ) -> pd.Series:
-    """
-    Calculate signed net revenue for each transaction line.
-
-    Line revenue = Quantity * Unit_Price - Discount_Amount
-
-    Sales increase revenue. Returns reduce revenue.
-    """
+    """Calculate signed net revenue for each transaction line."""
 
     revenues = []
 
     for row in dataframe.itertuples(index=False):
-        # Access by column name so column order does not matter.
         values = row._asdict()
 
-        quantity = _to_decimal(
-            values["Quantity"],
-            "Quantity",
-        )
-        unit_price = _to_decimal(
-            values["Unit_Price"],
-            "Unit_Price",
-        )
+        quantity = _to_decimal(values["Quantity"], "Quantity")
+        unit_price = _to_decimal(values["Unit_Price"], "Unit_Price")
         discount = _to_decimal(
             values["Discount_Amount"],
             "Discount_Amount",
@@ -176,12 +164,7 @@ def _top_performer(
     insight_type: str,
     title: str,
 ) -> dict | None:
-    """
-    Find the entity with the highest net revenue.
-
-    Ties retain the order in which groups first appear in the dataset.
-    Missing and blank labels are grouped under 'Unspecified'.
-    """
+    """Find the entity with the highest net revenue."""
 
     grouped_revenue: dict[str, Decimal] = {}
 
@@ -204,15 +187,16 @@ def _top_performer(
         key=lambda item: item[1],
     )
 
-    rounded_revenue = _round_decimal(top_revenue)
-    display_value = float(rounded_revenue)
+    display_value = float(_round_decimal(top_revenue))
+
+    group_label = group_column.replace("_", " ").lower()
 
     return {
         "type": insight_type,
         "title": title,
         "message": (
             f"{top_name} generated the highest net revenue "
-            f"among {group_column.replace('_', ' ').lower()} values: "
+            f"among {group_label} values: "
             f"PKR {display_value:,.2f}."
         ),
         "value": display_value,
@@ -236,26 +220,221 @@ def _top_performer(
     }
 
 
-def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
+def _validate_profitability_records(
+    records: list[dict],
+    entity_type: str,
+) -> None:
+    """Validate profitability records and their required identity fields."""
+
+    if entity_type not in ENTITY_PLURALS:
+        raise ValueError(
+            f"Unsupported profitability entity type: {entity_type}"
+        )
+
+    if not isinstance(records, list):
+        raise TypeError(
+            f"{entity_type} profitability results must be a list."
+        )
+
+    if not records:
+        raise ValueError(
+            f"No {entity_type} profitability records were provided."
+        )
+
+    if entity_type == "product":
+        required_fields = {
+            "product_id",
+            "product_name",
+            "gross_profit",
+        }
+    else:
+        required_fields = {
+            "category",
+            "gross_profit",
+        }
+
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise TypeError(
+                f"{entity_type} profitability record {index} "
+                "must be a dictionary."
+            )
+
+        missing = required_fields - set(record)
+
+        if missing:
+            raise ValueError(
+                f"{entity_type} profitability record is missing fields: "
+                f"{sorted(missing)}"
+            )
+
+        # Validate the financial value even before ranking or filtering.
+        _to_decimal(record["gross_profit"], "gross_profit")
+
+
+def _profitability_insight(
+    records: list[dict],
+    *,
+    entity_type: str,
+    insight_type: str,
+    title: str,
+    highest: bool,
+) -> dict:
+    """Create a most- or least-profitable insight from calculator results."""
+
+    _validate_profitability_records(records, entity_type)
+
+    selected = records[0]
+    selected_profit = _to_decimal(
+        selected["gross_profit"],
+        "gross_profit",
+    )
+
+    # Keep the first record when two entities have equal gross profit.
+    for record in records[1:]:
+        profit = _to_decimal(
+            record["gross_profit"],
+            "gross_profit",
+        )
+
+        if (highest and profit > selected_profit) or (
+            not highest and profit < selected_profit
+        ):
+            selected = record
+            selected_profit = profit
+
+    rounded_profit = float(_round_decimal(selected_profit))
+
+    if entity_type == "product":
+        entity_name = str(selected["product_name"])
+    else:
+        entity_name = str(selected["category"])
+
+    evidence = {
+        "entity_type": entity_type,
+        "gross_profit": rounded_profit,
+        "currency": selected.get("currency", "PKR"),
+        "ranking_basis": "gross_profit",
+        "calculation": (
+            "Gross profit from the Nexus BI profitability calculator. "
+            "Returns and restocked return costs are handled by that calculator."
+        ),
+    }
+
+    if entity_type == "product":
+        evidence["product_id"] = str(selected["product_id"])
+        evidence["product_name"] = entity_name
+    else:
+        evidence["category"] = entity_name
+
+    direction = "highest" if highest else "lowest"
+    plural_label = ENTITY_PLURALS[entity_type]
+
+    return {
+        "type": insight_type,
+        "title": title,
+        "message": (
+            f"{entity_name} has the {direction} gross profit "
+            f"among {plural_label}: PKR {rounded_profit:,.2f}."
+        ),
+        "value": rounded_profit,
+        "evidence": evidence,
+        "recommendation": (
+            "Review sales volume, discounts, returns and cost structure "
+            "to understand the factors behind this profitability result."
+        ),
+    }
+
+
+def _loss_making_insight(
+    records: list[dict],
+    *,
+    entity_type: str,
+    insight_type: str,
+    title: str,
+) -> dict:
+    """Create an insight listing entities with negative gross profit."""
+
+    _validate_profitability_records(records, entity_type)
+
+    loss_making = []
+
+    for record in records:
+        gross_profit = _to_decimal(
+            record["gross_profit"],
+            "gross_profit",
+        )
+
+        if gross_profit < ZERO:
+            item = {
+                "gross_profit": float(_round_decimal(gross_profit)),
+                "currency": record.get("currency", "PKR"),
+            }
+
+            if entity_type == "product":
+                item["product_id"] = str(record["product_id"])
+                item["product_name"] = str(record["product_name"])
+            else:
+                item["category"] = str(record["category"])
+
+            loss_making.append(item)
+
+    count = len(loss_making)
+    plural_label = ENTITY_PLURALS[entity_type]
+    singular_label = entity_type
+
+    if count:
+        verb = "has" if count == 1 else "have"
+        label = singular_label if count == 1 else plural_label
+
+        message = (
+            f"{count} {label} {verb} negative gross profit."
+        )
+
+        recommendation = (
+            "Investigate the listed items' pricing, discounts, return costs "
+            "and cost prices before deciding whether corrective action is needed."
+        )
+    else:
+        message = (
+            f"No {plural_label} have negative gross profit."
+        )
+
+        recommendation = (
+            "Continue monitoring item-level profitability to identify "
+            "loss-making products or categories early."
+        )
+
+    return {
+        "type": insight_type,
+        "title": title,
+        "message": message,
+        "value": float(count),
+        "evidence": {
+            "entity_type": entity_type,
+            "loss_making_count": count,
+            "entities": loss_making,
+            "ranking_basis": "gross_profit_below_zero",
+            "currency": "PKR",
+        },
+        "recommendation": recommendation,
+    }
+
+
+def analyze_sales_insights(
+    dataframe: pd.DataFrame,
+    product_profitability: list[dict] | None = None,
+    category_profitability: list[dict] | None = None,
+) -> list[dict]:
     """
-    Generate five rule-based business insights from retail transactions.
+    Generate five revenue insights and, when profitability results are
+    supplied, six additional profitability insights.
 
-    Assumptions:
-    - The dataset has passed Nexus BI data-quality validation.
-    - Each row represents one transaction line.
-    - Quantity is positive for sales and returns.
-    - Discount_Amount is the discount for that transaction line.
-    - Returns reduce net revenue.
-    - Currency is PKR for the current Nexus BI retail dataset.
-
-    Note:
-    These insights measure net revenue, not profit.
+    Profitability results must come from Nexus BI's existing calculators.
     """
 
-    # STEP 1: VALIDATE INPUT
     _validate_input(dataframe)
 
-    # STEP 2: SEPARATE SALES AND RETURNS
     sales = dataframe.loc[
         dataframe["Transaction_Type"].eq("Sale")
     ]
@@ -267,13 +446,12 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
     if sales.empty:
         raise ValueError("No sales transactions found.")
 
-    # STEP 3: CALCULATE SIGNED NET REVENUE
     df = dataframe.copy(deep=True)
     df["Net_Revenue"] = _calculate_net_revenue(dataframe)
 
     insights = []
 
-    # STEP 4: TOP PRODUCT
+    # 1. Top product by net revenue.
     product_insight = _top_performer(
         dataframe=df,
         group_column="Product_Name",
@@ -284,7 +462,7 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
     if product_insight is not None:
         insights.append(product_insight)
 
-    # STEP 5: TOP CATEGORY
+    # 2. Top category by net revenue.
     category_insight = _top_performer(
         dataframe=df,
         group_column="Category",
@@ -295,7 +473,7 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
     if category_insight is not None:
         insights.append(category_insight)
 
-    # STEP 6: TOP REGION
+    # 3. Top region by net revenue.
     region_insight = _top_performer(
         dataframe=df,
         group_column="Region",
@@ -306,20 +484,14 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
     if region_insight is not None:
         insights.append(region_insight)
 
-    # STEP 7: UNIT RETURN RATE
+    # 4. Unit return rate.
     total_sold_quantity = sum(
-        (
-            _to_decimal(value, "Quantity")
-            for value in sales["Quantity"]
-        ),
+        (_to_decimal(value, "Quantity") for value in sales["Quantity"]),
         ZERO,
     )
 
     total_returned_quantity = sum(
-        (
-            _to_decimal(value, "Quantity")
-            for value in returns["Quantity"]
-        ),
+        (_to_decimal(value, "Quantity") for value in returns["Quantity"]),
         ZERO,
     )
 
@@ -327,12 +499,9 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
         total_returned_quantity / total_sold_quantity * ONE_HUNDRED
     )
 
-    rounded_return_rate = _round_decimal(
-        return_rate,
-        RATE_PLACES,
+    return_rate_value = float(
+        _round_decimal(return_rate, RATE_PLACES)
     )
-
-    return_rate_value = float(rounded_return_rate)
 
     insights.append({
         "type": "return_rate",
@@ -355,7 +524,7 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
         ),
     })
 
-    # STEP 8: SALES DISCOUNT RATE
+    # 5. Sales discount rate.
     sales_gross = ZERO
     total_discount = ZERO
 
@@ -376,12 +545,9 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
         else ZERO
     )
 
-    rounded_discount_rate = _round_decimal(
-        discount_rate,
-        RATE_PLACES,
+    discount_rate_value = float(
+        _round_decimal(discount_rate, RATE_PLACES)
     )
-
-    discount_rate_value = float(rounded_discount_rate)
 
     insights.append({
         "type": "discount_rate",
@@ -407,5 +573,68 @@ def analyze_sales_insights(dataframe: pd.DataFrame) -> list[dict]:
             "their effect on net revenue and sales performance."
         ),
     })
+
+    # Standalone compatibility: without calculator results,
+    # return the original five insights.
+    if product_profitability is None and category_profitability is None:
+        return insights
+
+    if product_profitability is None or category_profitability is None:
+        raise ValueError(
+            "Both product_profitability and category_profitability "
+            "must be supplied together."
+        )
+
+    # 6. Most profitable product.
+    insights.append(_profitability_insight(
+        product_profitability,
+        entity_type="product",
+        insight_type="most_profitable_product",
+        title="Most profitable product",
+        highest=True,
+    ))
+
+    # 7. Least profitable product.
+    insights.append(_profitability_insight(
+        product_profitability,
+        entity_type="product",
+        insight_type="least_profitable_product",
+        title="Least profitable product",
+        highest=False,
+    ))
+
+    # 8. Most profitable category.
+    insights.append(_profitability_insight(
+        category_profitability,
+        entity_type="category",
+        insight_type="most_profitable_category",
+        title="Most profitable category",
+        highest=True,
+    ))
+
+    # 9. Least profitable category.
+    insights.append(_profitability_insight(
+        category_profitability,
+        entity_type="category",
+        insight_type="least_profitable_category",
+        title="Least profitable category",
+        highest=False,
+    ))
+
+    # 10. Loss-making products.
+    insights.append(_loss_making_insight(
+        product_profitability,
+        entity_type="product",
+        insight_type="loss_making_products",
+        title="Loss-making products",
+    ))
+
+    # 11. Loss-making categories.
+    insights.append(_loss_making_insight(
+        category_profitability,
+        entity_type="category",
+        insight_type="loss_making_categories",
+        title="Loss-making categories",
+    ))
 
     return insights

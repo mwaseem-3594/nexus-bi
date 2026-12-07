@@ -1,4 +1,4 @@
-
+﻿
 from pathlib import Path
 
 import pandas as pd
@@ -28,7 +28,7 @@ def test_clean_dataset_pipeline():
     assert result["profile"]["row_count"] == 5000
     assert result["validation"]["status"] == "passed"
     assert result["metrics"]["net_revenue"] == 76338445.72
-    assert len(result["insights"]) == 5
+    assert len(result["insights"]) == 11
 
 
 def test_messy_dataset_stops_pipeline():
@@ -63,3 +63,4 @@ def test_file_pipeline_records_filename():
     result = analyze_file(file_path)
 
     assert result["file_name"] == "retail_sales_clean.csv"
+
