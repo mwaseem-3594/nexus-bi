@@ -349,3 +349,127 @@ def test_fractional_returns_exceeding_sale_quantity_fail():
 
     assert report["status"] == "failed"
     assert report["error_count"] > 0
+
+
+# TEST 10: Return category must match the original sale category
+def test_return_category_must_match_original_sale():
+
+    df = load_clean_data()
+
+    return_index = df.index[
+        df["Transaction_Type"] == "Return"
+    ][0]
+
+    original_line_id = str(
+        df.loc[return_index, "Original_Line_ID"]
+    ).strip()
+
+    sale_rows = df[
+        (df["Transaction_Type"] == "Sale")
+        & (
+            df["Line_ID"].astype(str).str.strip()
+            == original_line_id
+        )
+    ]
+
+    assert len(sale_rows) == 1
+
+    original_category = sale_rows.iloc[0]["Category"]
+
+    other_categories = [
+        category
+        for category in df["Category"].dropna().unique()
+        if str(category).strip() != str(original_category).strip()
+    ]
+
+    assert other_categories, (
+        "Dataset must contain at least two categories"
+    )
+
+    df.loc[
+        return_index, "Category"
+    ] = other_categories[0]
+
+    report = validate_dataset(df)
+
+    error_codes = {
+        issue["code"] for issue in report["errors"]
+    }
+
+    assert report["status"] == "failed"
+    assert "RETURN_CATEGORY_MISMATCH" in error_codes
+
+    category_issue = next(
+        issue
+        for issue in report["errors"]
+        if issue["code"] == "RETURN_CATEGORY_MISMATCH"
+    )
+
+    assert return_index + 2 in category_issue["row_numbers"]
+
+
+# TEST 11: Return can appear before its original sale in the dataset
+def test_return_before_original_sale_in_dataframe_passes():
+
+    df = load_clean_data()
+
+    return_index = df.index[
+        df["Transaction_Type"] == "Return"
+    ][0]
+
+    original_line_id = str(
+        df.loc[return_index, "Original_Line_ID"]
+    ).strip()
+
+    sale_rows = df[
+        (df["Transaction_Type"] == "Sale")
+        & (
+            df["Line_ID"].astype(str).str.strip()
+            == original_line_id
+        )
+    ]
+
+    assert len(sale_rows) == 1
+
+    sale_index = sale_rows.index[0]
+
+    return_date = pd.to_datetime(
+        df.loc[return_index, "Transaction_Date"]
+    )
+
+    sale_date = pd.to_datetime(
+        df.loc[sale_index, "Transaction_Date"]
+    )
+
+    assert return_date >= sale_date
+
+    return_row = df.loc[[return_index]]
+    remaining = df.drop(index=return_index)
+
+    sale_position = remaining.index.get_loc(sale_index)
+
+    reordered_df = pd.concat(
+        [
+            remaining.iloc[:sale_position],
+            return_row,
+            remaining.iloc[sale_position:],
+        ],
+        ignore_index=True,
+    )
+
+    reordered_return_position = reordered_df.index[
+        reordered_df["Line_ID"].astype(str).str.strip()
+        == str(df.loc[return_index, "Line_ID"]).strip()
+    ][0]
+
+    reordered_sale_position = reordered_df.index[
+        reordered_df["Line_ID"].astype(str).str.strip()
+        == original_line_id
+    ][0]
+
+    assert reordered_return_position < reordered_sale_position
+
+    report = validate_dataset(reordered_df)
+
+    assert report["status"] == "passed"
+    assert report["error_count"] == 0

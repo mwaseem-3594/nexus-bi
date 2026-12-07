@@ -841,3 +841,347 @@ def calculate_product_profitability(
         results.append(result)
 
     return results
+
+def calculate_category_profitability(
+    dataframe: pd.DataFrame,
+) -> list[dict]:
+    """
+    Calculate financial profitability separately for each category.
+
+    Returns are attributed to the original sale's category.
+    Restocked return COGS uses the original sale's Cost_Price.
+
+    Assumes the dataset has already passed Nexus BI validation.
+    The input DataFrame is never modified.
+    """
+
+    # STEP 1: CHECK INPUT
+    if not isinstance(dataframe, pd.DataFrame):
+        raise TypeError("Input must be a Pandas DataFrame.")
+
+    if dataframe.columns.has_duplicates:
+        raise ValueError("Dataset contains duplicate column names.")
+
+    required_columns = METRIC_REQUIRED_COLUMNS | {
+        "Category",
+    }
+
+    missing_columns = sorted(
+        required_columns - set(dataframe.columns)
+    )
+
+    if missing_columns:
+        raise ValueError(
+            f"Missing required category profitability columns: "
+            f"{missing_columns}"
+        )
+
+    if dataframe.empty:
+        raise ValueError(
+            "Cannot calculate category profitability from an empty dataset."
+        )
+
+    transaction_types = dataframe["Transaction_Type"]
+
+    if transaction_types.isna().any():
+        raise ValueError("Transaction_Type contains missing values.")
+
+    allowed_types = {"Sale", "Return"}
+
+    invalid_types = set(transaction_types.unique()) - allowed_types
+
+    if invalid_types:
+        raise ValueError(
+            "Transaction_Type must contain only 'Sale' and 'Return'."
+        )
+
+    # STEP 2: VALIDATE LINE IDENTIFIERS
+    normalized_line_ids = dataframe["Line_ID"].map(
+        _normalize_identifier
+    )
+
+    if normalized_line_ids.isna().any():
+        raise ValueError("Line_ID contains missing or empty values.")
+
+    if normalized_line_ids.duplicated(keep=False).any():
+        raise ValueError("Line_ID must be unique.")
+
+    # STEP 3: BUILD ORIGINAL SALE LOOKUP
+    sale_information_by_line_id = {}
+
+    sale_positions = np.flatnonzero(
+        transaction_types.eq("Sale").to_numpy()
+    )
+
+    for position in sale_positions:
+        row_number = position + 2
+
+        line_id = normalized_line_ids.iloc[position]
+
+        original_line_id = _normalize_identifier(
+            dataframe["Original_Line_ID"].iloc[position]
+        )
+
+        if original_line_id is not None:
+            raise ValueError(
+                "Sale records must not have an Original_Line_ID "
+                f"at spreadsheet row {row_number}."
+            )
+
+        raw_category = dataframe["Category"].iloc[position]
+
+        if pd.isna(raw_category) or not str(raw_category).strip():
+            raise ValueError(
+                "Sale records must have a valid Category "
+                f"at spreadsheet row {row_number}."
+            )
+
+        category = str(raw_category).strip()
+
+        original_cost = _to_decimal(
+            dataframe["Cost_Price"].iloc[position],
+            "Cost_Price",
+            row_number,
+        )
+
+        if original_cost < ZERO:
+            raise ValueError(
+                "Cost_Price cannot be negative "
+                f"at spreadsheet row {row_number}."
+            )
+
+        sale_information_by_line_id[line_id] = {
+            "category": category,
+            "cost_price": original_cost,
+        }
+
+    # STEP 4: INITIALIZE CATEGORY TOTALS
+    category_totals = {}
+
+    def get_category_totals(category: str) -> dict:
+        if category not in category_totals:
+            category_totals[category] = {
+                "category": category,
+                "sales_line_count": 0,
+                "return_line_count": 0,
+                "quantity_sold": ZERO,
+                "quantity_returned": ZERO,
+                "sales_gross": ZERO,
+                "sales_discount": ZERO,
+                "gross_returns": ZERO,
+                "return_discount": ZERO,
+                "sales_cogs": ZERO,
+                "restocked_return_cost": ZERO,
+            }
+
+        return category_totals[category]
+
+    # STEP 5: PROCESS TRANSACTIONS
+    selected_columns = [
+        "Original_Line_ID",
+        "Transaction_Type",
+        "Quantity",
+        "Unit_Price",
+        "Cost_Price",
+        "Discount_Amount",
+        "Restocked",
+        "Category",
+    ]
+
+    rows = dataframe.loc[:, selected_columns].itertuples(
+        index=False,
+        name=None,
+    )
+
+    for row_number, row in enumerate(rows, start=2):
+
+        (
+            original_line_id,
+            transaction_type,
+            raw_quantity,
+            raw_unit_price,
+            raw_cost_price,
+            raw_discount,
+            restocked,
+            raw_category,
+        ) = row
+
+        quantity = _to_decimal(
+            raw_quantity,
+            "Quantity",
+            row_number,
+        )
+
+        unit_price = _to_decimal(
+            raw_unit_price,
+            "Unit_Price",
+            row_number,
+        )
+
+        cost_price = _to_decimal(
+            raw_cost_price,
+            "Cost_Price",
+            row_number,
+        )
+
+        discount = _to_decimal(
+            raw_discount,
+            "Discount_Amount",
+            row_number,
+        )
+
+        if quantity <= ZERO:
+            raise ValueError(
+                f"Quantity must be positive at spreadsheet row {row_number}."
+            )
+
+        if unit_price < ZERO or cost_price < ZERO:
+            raise ValueError(
+                "Unit_Price and Cost_Price cannot be negative "
+                f"at spreadsheet row {row_number}."
+            )
+
+        line_gross = quantity * unit_price
+
+        if discount < ZERO or discount > line_gross:
+            raise ValueError(
+                "Discount_Amount is outside the allowed range "
+                f"at spreadsheet row {row_number}."
+            )
+
+        # PROCESS SALE
+        if transaction_type == "Sale":
+
+            category = str(raw_category).strip()
+
+            product = get_category_totals(category)
+
+            product["sales_line_count"] += 1
+            product["quantity_sold"] += quantity
+            product["sales_gross"] += line_gross
+            product["sales_discount"] += discount
+            product["sales_cogs"] += quantity * cost_price
+
+        # PROCESS RETURN
+        elif transaction_type == "Return":
+
+            if not isinstance(restocked, (bool, np.bool_)):
+                raise ValueError(
+                    "Return records must have a Boolean Restocked value "
+                    f"at spreadsheet row {row_number}."
+                )
+
+            normalized_original_id = _normalize_identifier(
+                original_line_id
+            )
+
+            if normalized_original_id is None:
+                raise ValueError(
+                    "Return records must reference an original sale "
+                    f"at spreadsheet row {row_number}."
+                )
+
+            original_sale = sale_information_by_line_id.get(
+                normalized_original_id
+            )
+
+            if original_sale is None:
+                raise ValueError(
+                    "Return references an original sale line that "
+                    f"does not exist at spreadsheet row {row_number}."
+                )
+
+            return_category = _normalize_identifier(raw_category)
+
+            if return_category != original_sale["category"]:
+                raise ValueError(
+                    "Return Category must match the original sale's "
+                    f"Category at spreadsheet row {row_number}."
+                )
+
+            # Attribute the return to the original sale's category.
+            product = get_category_totals(
+                original_sale["category"]
+            )
+
+            product["return_line_count"] += 1
+            product["quantity_returned"] += quantity
+            product["gross_returns"] += line_gross
+            product["return_discount"] += discount
+
+            if bool(restocked):
+                product["restocked_return_cost"] += (
+                    quantity * original_sale["cost_price"]
+                )
+
+    # STEP 6: CALCULATE CATEGORY PROFITABILITY
+    results = []
+
+    for category in category_totals.values():
+
+        sales_revenue = (
+            category["sales_gross"]
+            - category["sales_discount"]
+        )
+
+        net_returns = (
+            category["gross_returns"]
+            - category["return_discount"]
+        )
+
+        net_revenue = sales_revenue - net_returns
+
+        net_cogs = (
+            category["sales_cogs"]
+            - category["restocked_return_cost"]
+        )
+
+        gross_profit = net_revenue - net_cogs
+
+        if net_revenue > ZERO:
+            margin = (
+                gross_profit / net_revenue * Decimal("100")
+            )
+
+            margin = float(
+                margin.quantize(
+                    FOUR_DECIMALS,
+                    rounding=ROUND_HALF_UP,
+                )
+            )
+        else:
+            margin = None
+
+        results.append({
+            "category": category["category"],
+            "currency": "PKR",
+            "sales_line_count": category["sales_line_count"],
+            "return_line_count": category["return_line_count"],
+            "quantity_sold": float(category["quantity_sold"]),
+            "quantity_returned": float(
+                category["quantity_returned"]
+            ),
+            "sales_gross": _money(category["sales_gross"]),
+            "sales_discount": _money(
+                category["sales_discount"]
+            ),
+            "sales_revenue": _money(sales_revenue),
+            "gross_returns": _money(
+                category["gross_returns"]
+            ),
+            "return_discount": _money(
+                category["return_discount"]
+            ),
+            "net_returns": _money(net_returns),
+            "net_revenue": _money(net_revenue),
+            "sales_cogs": _money(category["sales_cogs"]),
+            "restocked_return_cost": _money(
+                category["restocked_return_cost"]
+            ),
+            "net_cogs": _money(net_cogs),
+            "gross_profit": _money(gross_profit),
+            "gross_profit_margin_percentage": margin,
+        })
+
+    return results
+

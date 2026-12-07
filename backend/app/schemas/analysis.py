@@ -10,6 +10,9 @@ from backend.app.schemas.insights import BusinessInsightSchema
 from backend.app.schemas.product_profitability import (
     ProductProfitabilitySchema,
 )
+from backend.app.schemas.category_profitability import (
+    CategoryProfitabilitySchema,
+)
 
 
 class DatasetAnalysisResponse(BaseModel):
@@ -26,6 +29,8 @@ class DatasetAnalysisResponse(BaseModel):
     metrics: SalesMetricsSchema | None = None
 
     product_profitability: list[ProductProfitabilitySchema] | None = None
+
+    category_profitability: list[CategoryProfitabilitySchema] | None = None
 
     insights: list[BusinessInsightSchema] | None = None
 

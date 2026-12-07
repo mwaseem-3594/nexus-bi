@@ -434,6 +434,7 @@ def validate_dataset(
             {
                 "order_id": normalize_key(row["Order_ID"]),
                 "product_id": normalize_key(row["Product_ID"]),
+                "category": normalize_key(row["Category"]),
                 "date": parsed_dates.iloc[position],
                 "quantity": to_finite_decimal(
                     dataframe["Quantity"].iloc[position]
@@ -444,6 +445,7 @@ def validate_dataset(
     broken_reference_rows: list[int] = []
     ambiguous_reference_rows: list[int] = []
     mismatch_rows: list[int] = []
+    category_mismatch_rows: list[int] = []
     before_sale_rows: list[int] = []
 
     returned_quantities: dict[
@@ -494,6 +496,16 @@ def validate_dataset(
         if not order_matches or not product_matches:
             mismatch_rows.append(spreadsheet_row)
             continue
+
+        # Return category must match the original sale category.
+        return_category = normalize_key(row["Category"])
+
+        if (
+            return_category is not None
+            and original_sale["category"] is not None
+            and return_category != original_sale["category"]
+        ):
+            category_mismatch_rows.append(spreadsheet_row)
 
         return_date = parsed_dates.iloc[position]
         sale_date = original_sale["date"]
@@ -548,6 +560,14 @@ def validate_dataset(
             "RETURN_REFERENCE_MISMATCH",
             "Return order or product does not match the original sale.",
             mismatch_rows,
+        )
+
+    if category_mismatch_rows:
+        add_issue(
+            "error",
+            "RETURN_CATEGORY_MISMATCH",
+            "Return category does not match the original sale category.",
+            category_mismatch_rows,
         )
 
     if before_sale_rows:
