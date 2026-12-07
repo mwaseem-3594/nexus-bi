@@ -80,7 +80,7 @@ def _normalize_identifier(value) -> str | None:
 
 def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
     """
-    Calculate core retail financial metrics.
+    Calculate core retail financial and quantity metrics.
 
     Assumptions:
     - Each row represents one transaction line.
@@ -92,6 +92,8 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
     - Returned inventory COGS is reversed using the original sale's Cost_Price.
     - Tax and shipping are excluded.
     - AOV is net revenue divided by unique sale orders.
+    - Return rate uses returned quantity divided by sold quantity.
+    - Discount rate uses sales discount divided by gross sales.
     - Monetary totals are rounded only when building the final result.
 
     The input DataFrame is never modified.
@@ -194,7 +196,7 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
 
         sale_cost_by_line_id[line_id] = original_cost
 
-    # STEP 9: INITIALIZE FINANCIAL TOTALS
+    # STEP 9: INITIALIZE FINANCIAL AND QUANTITY TOTALS
     sales_gross = ZERO
     sales_discount = ZERO
     sales_cogs = ZERO
@@ -202,6 +204,10 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
     gross_returns = ZERO
     return_discount = ZERO
     restocked_return_cost = ZERO
+
+    # NEW: Quantity totals
+    quantity_sold = ZERO
+    quantity_returned = ZERO
 
     # STEP 10: PROCESS TRANSACTION ROWS
     selected_data = dataframe.loc[:, METRIC_COLUMNS]
@@ -276,6 +282,9 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
             sales_discount += discount
             sales_cogs += quantity * cost_price
 
+            # NEW: Track sold quantity
+            quantity_sold += quantity
+
         # STEP 13: PROCESS RETURNS
         elif transaction_type == "Return":
 
@@ -303,6 +312,9 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
 
             gross_returns += line_gross
             return_discount += discount
+
+            # NEW: Track returned quantity
+            quantity_returned += quantity
 
             # Reverse COGS only when the returned item is restocked.
             # Use the original sale's cost price, not the return row's cost.
@@ -342,7 +354,22 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
         else None
     )
 
-    # STEP 19: BUILD FINAL METRICS
+    # STEP 19: CALCULATE NEW QUANTITY KPIs
+    net_quantity_sold = quantity_sold - quantity_returned
+
+    return_rate = (
+        quantity_returned / quantity_sold * Decimal("100")
+        if quantity_sold != ZERO
+        else None
+    )
+
+    discount_rate = (
+        sales_discount / sales_gross * Decimal("100")
+        if sales_gross != ZERO
+        else None
+    )
+
+    # STEP 20: BUILD FINAL METRICS
     metrics = {
         "currency": "PKR",
 
@@ -378,6 +405,36 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
 
         "gross_profit": _money(gross_profit),
 
+        # NEW: Quantity KPIs
+        "quantity_sold": float(quantity_sold),
+
+        "quantity_returned": float(quantity_returned),
+
+        "net_quantity_sold": float(net_quantity_sold),
+
+        # NEW: Percentage KPIs
+        "return_rate_percentage": (
+            float(
+                return_rate.quantize(
+                    FOUR_DECIMALS,
+                    rounding=ROUND_HALF_UP,
+                )
+            )
+            if return_rate is not None
+            else None
+        ),
+
+        "discount_rate_percentage": (
+            float(
+                discount_rate.quantize(
+                    FOUR_DECIMALS,
+                    rounding=ROUND_HALF_UP,
+                )
+            )
+            if discount_rate is not None
+            else None
+        ),
+
         "profit_margin_percentage": (
             float(
                 profit_margin.quantize(
@@ -397,7 +454,6 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
     }
 
     return metrics
-
 
 def calculate_product_profitability(
     dataframe: pd.DataFrame,

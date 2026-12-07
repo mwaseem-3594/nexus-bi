@@ -321,24 +321,41 @@ def _mock_successful_analysis():
             "warnings": [],
         },
         "metrics": {
-            "currency": "PKR",
-            "transaction_line_count": 2,
-            "sales_line_count": 2,
-            "return_line_count": 0,
-            "total_orders": 2,
-            "sales_gross": 30.0,
-            "sales_discount": 0.0,
-            "sales_revenue": 30.0,
-            "gross_returns": 0.0,
-            "return_discount": 0.0,
-            "net_returns": 0.0,
-            "net_revenue": 30.0,
-            "sales_cogs": 0.0,
-            "restocked_return_cost": 0.0,
-            "net_cogs": 0.0,
-            "gross_profit": 30.0,
-            "profit_margin_percentage": 100.0,
-            "average_order_value": 15.0,
+          "currency": "PKR",
+
+          "transaction_line_count": 2,
+          "sales_line_count": 2,
+          "return_line_count": 0,
+          "total_orders": 2,
+
+           # Quantity KPIs
+          "quantity_sold": 2.0,
+          "quantity_returned": 0.0,
+          "net_quantity_sold": 2.0,
+
+           # Revenue KPIs
+          "sales_gross": 30.0,
+          "sales_discount": 0.0,
+          "sales_revenue": 30.0,
+
+          "gross_returns": 0.0,
+          "return_discount": 0.0,
+          "net_returns": 0.0,
+          "net_revenue": 30.0,
+
+          # Cost and profitability KPIs
+          "sales_cogs": 0.0,
+          "restocked_return_cost": 0.0,
+          "net_cogs": 0.0,
+          "gross_profit": 30.0,
+
+          # Performance percentages
+          "profit_margin_percentage": 100.0,
+          "return_rate_percentage": 0.0,
+          "discount_rate_percentage": 0.0,
+
+         # Order KPIs
+          "average_order_value": 15.0,
         },
         "insights": [],
     }

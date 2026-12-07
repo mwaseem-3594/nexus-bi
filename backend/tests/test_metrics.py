@@ -79,6 +79,10 @@ def make_test_transactions(
     })
 
 
+# ============================================================
+# 1. FINANCIAL METRICS TESTS
+# ============================================================
+
 def test_financial_metrics_match_reference():
     df = load_clean_data()
 
@@ -139,6 +143,10 @@ def test_invalid_transaction_type_is_rejected():
     with pytest.raises(ValueError, match="Transaction_Type"):
         calculate_sales_metrics(df)
 
+
+# ============================================================
+# 2. RETURN AND COST OF GOODS SOLD TESTS
+# ============================================================
 
 def test_restocked_return_uses_original_sale_cost():
     df = make_test_transactions(
@@ -223,3 +231,49 @@ def test_duplicate_line_ids_are_rejected():
 
     with pytest.raises(ValueError, match="Line_ID must be unique"):
         calculate_sales_metrics(df)
+
+
+# ============================================================
+# 3. NEW OPERATIONAL KPI TESTS
+# ============================================================
+
+def test_quantity_and_rate_kpis():
+    df = make_test_transactions(
+        return_restocked=True,
+        return_quantity=0.5,
+    )
+
+    metrics = calculate_sales_metrics(df)
+
+    assert metrics["quantity_sold"] == 1.0
+    assert metrics["quantity_returned"] == 0.5
+    assert metrics["net_quantity_sold"] == 0.5
+
+    assert metrics["return_rate_percentage"] == 50.0
+    assert metrics["discount_rate_percentage"] == 0.0
+
+
+def test_fully_returned_quantity_has_100_percent_return_rate():
+    df = make_test_transactions(
+        return_restocked=True,
+        return_quantity=1,
+    )
+
+    metrics = calculate_sales_metrics(df)
+
+    assert metrics["quantity_sold"] == 1.0
+    assert metrics["quantity_returned"] == 1.0
+    assert metrics["net_quantity_sold"] == 0.0
+
+    assert metrics["return_rate_percentage"] == 100.0
+
+
+def test_zero_gross_sales_has_no_discount_rate():
+    df = make_test_transactions()
+
+    df["Unit_Price"] = 0
+
+    metrics = calculate_sales_metrics(df)
+
+    assert metrics["sales_gross"] == 0.0
+    assert metrics["discount_rate_percentage"] is None
