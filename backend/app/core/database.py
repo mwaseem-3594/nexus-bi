@@ -1,7 +1,7 @@
 ﻿
 from typing import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -95,3 +95,34 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+# --------------------------------------------------
+# DATABASE ENGINE SHUTDOWN
+# --------------------------------------------------
+
+def close_database_connections() -> None:
+    """Release pooled database connections during application shutdown."""
+
+    engine.dispose()
+
+
+# --------------------------------------------------
+# DATABASE CONNECTIVITY CHECK
+# --------------------------------------------------
+
+def verify_database_connection() -> None:
+    """
+    Verify that the configured database is reachable.
+
+    Executes a lightweight query without modifying data.
+    """
+
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+
+    except Exception as exc:
+        raise RuntimeError(
+            "Unable to connect to the configured database."
+        ) from exc

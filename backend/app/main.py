@@ -1,4 +1,6 @@
 ﻿
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
@@ -15,6 +17,43 @@ from backend.app.core.exception_handlers import (
     unexpected_exception_handler,
 )
 
+from backend.app.core.config import (
+    ENVIRONMENT,
+    validate_application_configuration,
+)
+
+from backend.app.core.database import (
+    close_database_connections,
+    verify_database_connection,
+)
+
+
+
+# --------------------------------------------------
+# APPLICATION LIFESPAN
+# --------------------------------------------------
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Validate configuration and database connectivity
+    before starting the application.
+    """
+
+    try:
+        # Validate application configuration.
+        validate_application_configuration()
+
+        # Check database connectivity in production only.
+        if ENVIRONMENT == "production":
+            verify_database_connection()
+
+        yield
+
+    finally:
+        # Release database resources during shutdown.
+        close_database_connections()
+
 
 # --------------------------------------------------
 # CREATE FASTAPI APPLICATION
@@ -24,6 +63,7 @@ app = FastAPI(
     title="Nexus BI API",
     description="Business Intelligence and Decision Intelligence Platform",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 
