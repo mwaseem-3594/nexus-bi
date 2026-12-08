@@ -1,8 +1,10 @@
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from typing import Iterator
 from uuid import uuid4
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -23,14 +25,34 @@ def make_test_engine():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    # Enable foreign-key enforcement for SQLite tests.
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()
+
     Base.metadata.create_all(engine)
+
     return engine
 
 
-def test_auth_models_create_and_relationships_work():
+@contextmanager
+def database_session() -> Iterator[Session]:
     engine = make_test_engine()
 
-    with Session(engine) as db:
+    try:
+        with Session(engine) as db:
+            yield db
+    finally:
+        engine.dispose()
+
+
+def test_auth_models_create_and_relationships_work():
+    with database_session() as db:
         org = Organization(name="Test Retailer")
         user = User(
             email="admin@example.com",
@@ -78,13 +100,9 @@ def test_auth_models_create_and_relationships_work():
             == "sales.csv"
         )
 
-    engine.dispose()
-
 
 def test_duplicate_membership_for_same_user_and_org_is_rejected():
-    engine = make_test_engine()
-
-    with Session(engine) as db:
+    with database_session() as db:
         user = User(
             email="person@example.com",
             password_hash="hash",
@@ -113,13 +131,9 @@ def test_duplicate_membership_for_same_user_and_org_is_rejected():
         except IntegrityError:
             db.rollback()
 
-    engine.dispose()
-
 
 def test_invalid_membership_role_is_rejected():
-    engine = make_test_engine()
-
-    with Session(engine) as db:
+    with database_session() as db:
         user = User(
             email="role@example.com",
             password_hash="hash",
@@ -142,5 +156,3 @@ def test_invalid_membership_role_is_rejected():
             raise AssertionError("Invalid role should not be allowed")
         except IntegrityError:
             db.rollback()
-
-    engine.dispose()
