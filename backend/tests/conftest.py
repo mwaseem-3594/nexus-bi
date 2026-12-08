@@ -2,7 +2,7 @@
 import pytest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from backend.app.main import app
@@ -38,16 +38,8 @@ def client(tmp_path, monkeypatch):
     datasets_dir.mkdir(parents=True)
 
     # 2. Redirect storage service to temporary storage.
-    monkeypatch.setattr(
-        storage_service,
-        "STORAGE_DIR",
-        storage_dir,
-    )
-    monkeypatch.setattr(
-        storage_service,
-        "DATASETS_DIR",
-        datasets_dir,
-    )
+    monkeypatch.setattr(storage_service, "STORAGE_DIR", storage_dir)
+    monkeypatch.setattr(storage_service, "DATASETS_DIR", datasets_dir)
     monkeypatch.setattr(
         storage_service,
         "ensure_storage_directories",
@@ -55,28 +47,12 @@ def client(tmp_path, monkeypatch):
     )
 
     # 3. Redirect API routes to temporary storage.
-    monkeypatch.setattr(
-        upload_routes,
-        "STORAGE_DIR",
-        storage_dir,
-    )
-    monkeypatch.setattr(
-        upload_routes,
-        "DATASETS_DIR",
-        datasets_dir,
-    )
-    monkeypatch.setattr(
-        analysis_routes,
-        "STORAGE_DIR",
-        storage_dir,
-    )
-    monkeypatch.setattr(
-        analysis_routes,
-        "DATASETS_DIR",
-        datasets_dir,
-    )
+    monkeypatch.setattr(upload_routes, "STORAGE_DIR", storage_dir)
+    monkeypatch.setattr(upload_routes, "DATASETS_DIR", datasets_dir)
+    monkeypatch.setattr(analysis_routes, "STORAGE_DIR", storage_dir)
+    monkeypatch.setattr(analysis_routes, "DATASETS_DIR", datasets_dir)
 
-    # 4. Create a temporary SQLite database.
+    # 4. Create an isolated SQLite database.
     database_path = tmp_path / "test_database.db"
 
     test_engine = create_engine(
@@ -84,42 +60,73 @@ def client(tmp_path, monkeypatch):
         connect_args={"check_same_thread": False},
     )
 
-    Base.metadata.create_all(bind=test_engine)
+    # Enforce foreign keys, matching the application database.
+    @event.listens_for(test_engine, "connect")
+    def enable_sqlite_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()
 
-    # 5. Create a test database session factory.
     TestSessionLocal = sessionmaker(
         bind=test_engine,
         autoflush=False,
         autocommit=False,
     )
 
-    # Make the session factory available to test helpers.
-    app.state.test_session_local = TestSessionLocal
+    # Preserve existing application state.
+    missing = object()
 
-    # 6. Override the application's database dependency.
-    def override_get_db():
-        db = TestSessionLocal()
+    previous_override = app.dependency_overrides.get(get_db, missing)
+    previous_session_factory = getattr(
+        app.state,
+        "test_session_local",
+        missing,
+    )
 
-        try:
-            yield db
-        finally:
-            db.close()
+    schema_created = False
 
-    app.dependency_overrides[get_db] = override_get_db
-
-    # 7. Create the test client.
     try:
+        # 5. Create the database schema.
+        Base.metadata.create_all(bind=test_engine)
+        schema_created = True
+
+        # 6. Expose the test session factory to test helpers.
+        app.state.test_session_local = TestSessionLocal
+
+        # 7. Override the database dependency.
+        def override_get_db():
+            db = TestSessionLocal()
+
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+
+        # 8. Create the API test client.
         with TestClient(app) as test_client:
             yield test_client
 
     finally:
-        # 8. Remove dependency overrides.
-        app.dependency_overrides.pop(get_db, None)
+        # 9. Restore the previous dependency override.
+        if previous_override is missing:
+            app.dependency_overrides.pop(get_db, None)
+        else:
+            app.dependency_overrides[get_db] = previous_override
 
-        # 9. Remove the temporary session factory.
-        if hasattr(app.state, "test_session_local"):
-            delattr(app.state, "test_session_local")
+        # 10. Restore previous application state.
+        if previous_session_factory is missing:
+            if hasattr(app.state, "test_session_local"):
+                delattr(app.state, "test_session_local")
+        else:
+            app.state.test_session_local = previous_session_factory
 
-        # 10. Clean up the test database.
-        Base.metadata.drop_all(bind=test_engine)
-        test_engine.dispose()
+        # 11. Clean up database resources.
+        try:
+            if schema_created:
+                Base.metadata.drop_all(bind=test_engine)
+        finally:
+            test_engine.dispose()

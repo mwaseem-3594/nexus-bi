@@ -1,14 +1,10 @@
-﻿import logging
+﻿
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
-from backend.app.main import app
-from backend.app.core.database import Base, get_db
 from backend.app.core import tokens
 from backend.app.core.security import hash_password
 
@@ -27,95 +23,6 @@ from backend.app.services.storage import (
 )
 
 
-# --------------------------------------------------
-# 1. ISOLATED API TEST CLIENT
-# --------------------------------------------------
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    """Create an isolated API test environment."""
-
-    storage_dir = tmp_path / "storage"
-    datasets_dir = storage_dir / "datasets"
-    datasets_dir.mkdir(parents=True)
-
-    monkeypatch.setattr(
-        storage_service,
-        "STORAGE_DIR",
-        storage_dir,
-    )
-    monkeypatch.setattr(
-        storage_service,
-        "DATASETS_DIR",
-        datasets_dir,
-    )
-    monkeypatch.setattr(
-        storage_service,
-        "ensure_storage_directories",
-        lambda: None,
-    )
-
-    monkeypatch.setattr(
-        upload_routes,
-        "STORAGE_DIR",
-        storage_dir,
-    )
-    monkeypatch.setattr(
-        upload_routes,
-        "DATASETS_DIR",
-        datasets_dir,
-    )
-
-    monkeypatch.setattr(
-        analysis_routes,
-        "STORAGE_DIR",
-        storage_dir,
-    )
-    monkeypatch.setattr(
-        analysis_routes,
-        "DATASETS_DIR",
-        datasets_dir,
-    )
-
-    database_path = tmp_path / "test_database.db"
-
-    test_engine = create_engine(
-        f"sqlite:///{database_path.as_posix()}",
-        connect_args={"check_same_thread": False},
-    )
-
-    Base.metadata.create_all(bind=test_engine)
-
-    TestSessionLocal = sessionmaker(
-        bind=test_engine,
-        autoflush=False,
-        autocommit=False,
-    )
-
-    app.state.test_session_local = TestSessionLocal
-
-    def override_get_db():
-        db = TestSessionLocal()
-
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[get_db] = override_get_db
-
-    try:
-        with TestClient(app) as test_client:
-            yield test_client
-
-    finally:
-        app.dependency_overrides.pop(get_db, None)
-
-        if hasattr(app.state, "test_session_local"):
-            delattr(app.state, "test_session_local")
-
-        Base.metadata.drop_all(bind=test_engine)
-        test_engine.dispose()
 
 
 # --------------------------------------------------
@@ -221,53 +128,37 @@ def get_valid_business_csv():
 # --------------------------------------------------
 
 def move_dataset_to_another_organization(
-    tmp_path,
+    client,
     dataset_id,
 ):
     """Move a dataset to a second organization in the test database."""
 
-    database_path = tmp_path / "test_database.db"
-
-    test_engine = create_engine(
-        f"sqlite:///{database_path.as_posix()}",
-        connect_args={"check_same_thread": False},
-    )
-
-    TestSessionLocal = sessionmaker(
-        bind=test_engine,
-        autoflush=False,
-        autocommit=False,
-    )
+    session_factory = client.app.state.test_session_local
 
     second_organization_id = str(uuid4())
 
-    try:
-        with TestSessionLocal() as db:
-            second_organization = Organization(
-                organization_id=second_organization_id,
-                name=f"Second Test Organization {second_organization_id}",
+    with session_factory() as db:
+        second_organization = Organization(
+            organization_id=second_organization_id,
+            name=f"Second Test Organization {second_organization_id}",
+        )
+
+        db.add(second_organization)
+        db.flush()
+
+        dataset = (
+            db.query(Dataset)
+            .filter(
+                Dataset.dataset_id == dataset_id
             )
+            .first()
+        )
 
-            db.add(second_organization)
-            db.flush()
+        assert dataset is not None
 
-            dataset = (
-                db.query(Dataset)
-                .filter(
-                    Dataset.dataset_id == dataset_id
-                )
-                .first()
-            )
+        dataset.organization_id = second_organization_id
 
-            assert dataset is not None
-
-            dataset.organization_id = second_organization_id
-
-            db.commit()
-
-    finally:
-        test_engine.dispose()
-
+        db.commit()
 
 # --------------------------------------------------
 # 5. MOCK ANALYSIS RESPONSE
@@ -1006,8 +897,7 @@ def test_temporary_analysis_rejects_file_over_25mb(client):
 # --------------------------------------------------
 
 def test_cross_organization_dataset_isolation(
-    client,
-    tmp_path,
+    client
 ):
     """A user cannot access another organization's dataset."""
 
@@ -1029,8 +919,8 @@ def test_cross_organization_dataset_isolation(
     assert stored_path.exists()
 
     move_dataset_to_another_organization(
-        tmp_path=tmp_path,
-        dataset_id=dataset_id,
+       client=client,
+       dataset_id=dataset_id,
     )
 
     list_response = client.get(
