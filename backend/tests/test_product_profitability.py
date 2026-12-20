@@ -209,3 +209,60 @@ def test_empty_dataframe_is_rejected():
 
     with pytest.raises(ValueError, match="empty"):
         calculate_product_profitability(dataframe)
+
+def test_products_are_sorted_by_gross_profit_descending():
+    dataframe = pd.DataFrame([
+        {
+            "Line_ID": "L001",
+            "Original_Line_ID": None,
+            "Order_ID": "O001",
+            "Transaction_Type": "Sale",
+            "Product_ID": "P001",
+            "Product_Name": "Low Profit",
+            "Quantity": 1,
+            "Unit_Price": 100,
+            "Cost_Price": 90,
+            "Discount_Amount": 0,
+            "Restocked": None,
+        },
+        {
+            "Line_ID": "L002",
+            "Original_Line_ID": None,
+            "Order_ID": "O002",
+            "Transaction_Type": "Sale",
+            "Product_ID": "P002",
+            "Product_Name": "Highest Profit",
+            "Quantity": 1,
+            "Unit_Price": 300,
+            "Cost_Price": 100,
+            "Discount_Amount": 0,
+            "Restocked": None,
+        },
+        {
+            "Line_ID": "L003",
+            "Original_Line_ID": None,
+            "Order_ID": "O003",
+            "Transaction_Type": "Sale",
+            "Product_ID": "P003",
+            "Product_Name": "Medium Profit",
+            "Quantity": 1,
+            "Unit_Price": 200,
+            "Cost_Price": 150,
+            "Discount_Amount": 0,
+            "Restocked": None,
+        },
+    ])
+
+    results = calculate_product_profitability(dataframe)
+
+    assert [item["product_id"] for item in results] == [
+        "P002",
+        "P003",
+        "P001",
+    ]
+
+    assert [item["gross_profit"] for item in results] == [
+        200.00,
+        50.00,
+        10.00,
+    ]

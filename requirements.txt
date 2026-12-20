@@ -28,3 +28,5 @@ PyJWT>=2.10,<3.0
 
 # Environment configuration
 python-dotenv>=1.0,<2.0
+# PDF reports
+reportlab>=4.2,<5.0

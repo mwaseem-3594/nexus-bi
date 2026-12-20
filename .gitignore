@@ -45,3 +45,14 @@ storage/datasets/
 *_review.zip
 # Backup files
 *.bak
+
+# Generated test artifacts
+coverage-report.txt
+report_test_data.json
+
+# Empty development placeholder
+create_isolation_test_account.py
+
+# Frontend backup files
+*.backup
+*.before-*

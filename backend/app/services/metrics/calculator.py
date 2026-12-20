@@ -697,6 +697,12 @@ def calculate_product_profitability(dataframe: pd.DataFrame) -> list[dict]:
             "gross_profit_margin_percentage": margin,
         })
 
+    # Rank products by gross profit, highest first.
+    results.sort(
+        key=lambda item: item["gross_profit"],
+        reverse=True,
+    )
+
     return results
 
 
