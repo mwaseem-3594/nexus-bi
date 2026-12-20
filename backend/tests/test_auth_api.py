@@ -118,7 +118,7 @@ def test_login_sets_refresh_and_csrf_cookies(client):
     assert "httponly" not in csrf_cookie.lower()
 
     assert f"Path={AUTH_COOKIE_PATH}" in refresh_cookie
-    assert f"Path={AUTH_COOKIE_PATH}" in csrf_cookie
+    assert f"Path=/" in csrf_cookie
 
     assert "samesite=lax" in refresh_cookie.lower()
     assert "samesite=lax" in csrf_cookie.lower()

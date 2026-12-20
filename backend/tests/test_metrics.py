@@ -135,6 +135,37 @@ def test_invalid_return_restocked_value_is_rejected():
         calculate_sales_metrics(df)
 
 
+def test_sale_with_missing_or_blank_order_id_is_rejected():
+    for invalid_order_id in (None, "   "):
+        df = make_test_transactions()
+        df.loc[0, "Order_ID"] = invalid_order_id
+
+        with pytest.raises(ValueError, match="valid Order_ID"):
+            calculate_sales_metrics(df)
+
+
+def test_order_ids_are_trimmed_before_counting_unique_orders():
+    df = make_test_transactions().iloc[[0]].copy()
+    second_sale = df.copy()
+    second_sale.loc[:, "Line_ID"] = "SALE-002"
+    second_sale.loc[:, "Order_ID"] = " ORDER-001 "
+    df = pd.concat([df, second_sale], ignore_index=True)
+
+    metrics = calculate_sales_metrics(df)
+
+    assert metrics["total_orders"] == 1
+
+
+def test_overall_profit_margin_is_none_for_negative_net_revenue():
+    df = make_test_transactions(return_restocked=False)
+    df.loc[1, "Unit_Price"] = 150
+
+    metrics = calculate_sales_metrics(df)
+
+    assert metrics["net_revenue"] == -50.00
+    assert metrics["profit_margin_percentage"] is None
+
+
 def test_invalid_transaction_type_is_rejected():
     df = load_clean_data()
 

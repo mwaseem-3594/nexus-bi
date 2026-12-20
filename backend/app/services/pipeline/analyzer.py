@@ -1,11 +1,15 @@
-
 from pathlib import Path
 
 import pandas as pd
 
 from backend.app.services.ingestion.loader import load_dataset
 from backend.app.services.profiling.profiler import profile_dataset
-from backend.app.services.validation.validator import validate_dataset
+from backend.app.services.quality.analyzer import analyze_data_quality
+
+from backend.app.services.validation.validator import (
+    REQUIRED_COLUMNS,
+    validate_dataset,
+)
 
 from backend.app.services.metrics.calculator import (
     calculate_sales_metrics,
@@ -14,14 +18,27 @@ from backend.app.services.metrics.calculator import (
 )
 
 from backend.app.services.growth.analyzer import calculate_sales_growth
-
 from backend.app.services.insights.analyzer import analyze_sales_insights
+
+
+def _not_applicable_validation(dataframe: pd.DataFrame) -> dict:
+    """Return a neutral validation result for non-retail datasets."""
+
+    return {
+        "status": "not_applicable",
+        "row_count": len(dataframe),
+        "error_count": 0,
+        "warning_count": 0,
+        "errors": [],
+        "warnings": [],
+    }
 
 
 def _failed_result(
     message: str,
     profile: dict,
     validation: dict,
+    data_quality: dict | None = None,
     metrics=None,
     product_profitability=None,
     category_profitability=None,
@@ -34,6 +51,7 @@ def _failed_result(
         "status": "failed",
         "message": message,
         "profile": profile,
+        "data_quality": data_quality,
         "validation": validation,
         "metrics": metrics,
         "product_profitability": product_profitability,
@@ -45,38 +63,76 @@ def _failed_result(
 
 def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
     """
-    Run the complete Nexus BI analysis pipeline on a DataFrame.
+    Analyze any supported dataset.
 
-    Workflow:
-    1. Check input.
-    2. Profile the dataset.
-    3. Validate the dataset.
-    4. Calculate overall financial metrics.
-    5. Calculate product profitability.
-    6. Calculate category profitability.
-    7. Calculate sales growth analytics.
-    8. Generate business and profitability insights.
-    9. Return the complete analysis.
+    All datasets receive:
+    1. Dataset profiling.
+    2. General data-quality analysis.
+
+    Retail-compatible datasets additionally receive:
+    3. Retail transaction validation.
+    4. Sales and financial metrics.
+    5. Product and category profitability.
+    6. Sales growth analytics.
+    7. Business insights.
     """
 
     if not isinstance(dataframe, pd.DataFrame):
         raise TypeError("Input must be a Pandas DataFrame.")
 
-    # STEP 1: PROFILE DATASET
+    
+    # STEP 1: PROFILE THE DATASET
     profile = profile_dataset(dataframe)
 
-    # STEP 2: VALIDATE DATASET
+    # STEP 2: IDENTIFY RETAIL DATASETS
+    is_retail_dataset = REQUIRED_COLUMNS.issubset(
+        set(dataframe.columns)
+    )
+
+    # STEP 3: CONFIGURE CONDITIONAL MISSING-VALUE RULES
+    conditional_missing_rules = {}
+
+    if is_retail_dataset:
+        for column in ("Original_Line_ID", "Restocked"):
+            if column in dataframe.columns:
+                conditional_missing_rules[column] = {
+                    "condition_column": "Transaction_Type",
+                    "allowed_values": ["Sale"],
+                }
+
+    # STEP 4: CHECK GENERAL DATA QUALITY
+    data_quality = analyze_data_quality(
+        dataframe,
+        profile=profile,
+        conditional_missing_rules=conditional_missing_rules,
+    )
+
+    # STEP 5: SKIP RETAIL ANALYTICS FOR NON-RETAIL DATASETS
+    if not is_retail_dataset:
+      return {
+        "status": "success",
+        "message": "Dataset profiling and data quality analysis completed.",
+        "profile": profile,
+        "data_quality": data_quality,
+        "validation": _not_applicable_validation(dataframe),
+        "metrics": None,
+        "product_profitability": None,
+        "category_profitability": None,
+        "sales_growth": None,
+        "insights": None,
+    }
+
+    # STEP 6: VALIDATE RETAIL TRANSACTIONS
     validation = validate_dataset(dataframe)
 
-    # STEP 3: STOP IF VALIDATION FAILS
     if validation.get("status") != "passed":
         return _failed_result(
-            message="Dataset validation failed. Analysis stopped.",
-            profile=profile,
-            validation=validation,
-        )
-
-    # STEP 4: CALCULATE OVERALL FINANCIAL METRICS
+        message="Retail dataset validation failed. Sales analysis stopped.",
+        profile=profile,
+        validation=validation,
+        data_quality=data_quality,
+     )
+    # STEP 7: CALCULATE FINANCIAL METRICS
     try:
         metrics = calculate_sales_metrics(dataframe)
 
@@ -85,9 +141,10 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
             message=f"Financial metrics calculation failed: {error}",
             profile=profile,
             validation=validation,
+            data_quality=data_quality,
         )
 
-    # STEP 5: CALCULATE PRODUCT-LEVEL PROFITABILITY
+    # STEP 8: CALCULATE PRODUCT PROFITABILITY
     try:
         product_profitability = calculate_product_profitability(
             dataframe
@@ -98,10 +155,11 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
             message=f"Product profitability calculation failed: {error}",
             profile=profile,
             validation=validation,
+            data_quality=data_quality,
             metrics=metrics,
         )
 
-    # STEP 6: CALCULATE CATEGORY-LEVEL PROFITABILITY
+    # STEP 9: CALCULATE CATEGORY PROFITABILITY
     try:
         category_profitability = calculate_category_profitability(
             dataframe
@@ -112,11 +170,12 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
             message=f"Category profitability calculation failed: {error}",
             profile=profile,
             validation=validation,
+            data_quality=data_quality,
             metrics=metrics,
             product_profitability=product_profitability,
         )
 
-    # STEP 7: CALCULATE SALES GROWTH ANALYTICS
+    # STEP 10: CALCULATE SALES GROWTH
     try:
         sales_growth = calculate_sales_growth(dataframe)
 
@@ -125,12 +184,13 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
             message=f"Sales growth calculation failed: {error}",
             profile=profile,
             validation=validation,
+            data_quality=data_quality,
             metrics=metrics,
             product_profitability=product_profitability,
             category_profitability=category_profitability,
         )
 
-    # STEP 8: GENERATE BUSINESS AND PROFITABILITY INSIGHTS
+    # STEP 11: GENERATE BUSINESS INSIGHTS
     try:
         insights = analyze_sales_insights(
             dataframe,
@@ -143,17 +203,19 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
             message=f"Business insights generation failed: {error}",
             profile=profile,
             validation=validation,
+            data_quality=data_quality,
             metrics=metrics,
             product_profitability=product_profitability,
             category_profitability=category_profitability,
             sales_growth=sales_growth,
         )
 
-    # STEP 9: RETURN COMPLETE ANALYSIS
+    # STEP 12: RETURN COMPLETE RETAIL ANALYSIS
     return {
         "status": "success",
-        "message": "Nexus BI analysis completed successfully.",
+        "message": "Nexus BI retail analysis completed successfully.",
         "profile": profile,
+        "data_quality": data_quality,
         "validation": validation,
         "metrics": metrics,
         "product_profitability": product_profitability,
@@ -165,14 +227,7 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict:
 
 def analyze_file(file_path: str | Path, sheet_name=0) -> dict:
     """
-    Load a CSV or Excel file and run the complete analysis pipeline.
-
-    Parameters:
-        file_path: Path to the input file.
-        sheet_name: Excel sheet name or index. Defaults to 0.
-
-    Returns:
-        Complete analysis dictionary with the source filename.
+    Load a CSV or Excel file and analyze its contents.
     """
 
     file_path = Path(file_path)

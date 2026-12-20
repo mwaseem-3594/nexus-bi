@@ -1,8 +1,9 @@
 ﻿
 import logging
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 from backend.app.models import Dataset, OrganizationMembership
 
@@ -94,13 +95,16 @@ async def upload_dataset(
 # 2. LIST DATASETS — ALL ROLES
 # --------------------------------------------------
 
+
 @router.get(
     "",
     response_model=DatasetListResponse,
     summary="List datasets",
-    description="Retrieve datasets belonging to the current organization.",
+    description="Retrieve paginated datasets belonging to the current organization.",
 )
 def list_datasets(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     membership: OrganizationMembership = Depends(
         require_roles("admin", "analyst", "viewer")
@@ -108,12 +112,37 @@ def list_datasets(
 ):
     """List datasets belonging to the authenticated user's organization."""
 
+    organization_filter = (
+        Dataset.organization_id == membership.organization_id
+    )
+
+    # Count all datasets belonging to this organization.
+    total_datasets = (
+        db.query(func.count(Dataset.dataset_id))
+        .filter(organization_filter)
+        .scalar()
+    )
+
+    total_datasets = total_datasets or 0
+
+    # Calculate the number of available pages.
+    total_pages = (
+        (total_datasets + page_size - 1) // page_size
+    )
+
+    # Calculate how many records to skip.
+    offset = (page - 1) * page_size
+
+    # Retrieve only the requested page.
     datasets = (
         db.query(Dataset)
-        .filter(
-            Dataset.organization_id == membership.organization_id
+        .filter(organization_filter)
+        .order_by(
+            Dataset.uploaded_at.desc(),
+            Dataset.dataset_id.desc(),
         )
-        .order_by(Dataset.uploaded_at.desc())
+        .offset(offset)
+        .limit(page_size)
         .all()
     )
 
@@ -121,7 +150,10 @@ def list_datasets(
         "status": "success",
         "message": "Datasets retrieved successfully.",
         "data": {
-            "total_datasets": len(datasets),
+            "total_datasets": total_datasets,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
             "datasets": [
                 {
                     "dataset_id": dataset.dataset_id,

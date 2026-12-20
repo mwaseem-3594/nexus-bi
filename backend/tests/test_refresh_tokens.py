@@ -130,7 +130,65 @@ def test_create_refresh_session(db_session):
     assert session.user_id == user.user_id
     assert session.family_id is not None
     assert session.revoked_at is None
+# ============================================================
+# TEST 4B: ROLLBACK WHEN DATABASE COMMIT FAILS
+# ============================================================
 
+def test_create_refresh_session_rolls_back_when_commit_fails(
+    db_session,
+    monkeypatch,
+):
+    user = create_test_user(db_session)
+
+    rollback_called = False
+
+    # Keep the original rollback method.
+    original_rollback = db_session.rollback
+
+    # Simulate a database commit failure.
+    def fail_commit():
+        raise RuntimeError("Simulated database commit failure")
+
+    # Track rollback and execute the real rollback.
+    def tracked_rollback():
+        nonlocal rollback_called
+
+        rollback_called = True
+        original_rollback()
+
+    monkeypatch.setattr(db_session, "commit", fail_commit)
+    monkeypatch.setattr(db_session, "rollback", tracked_rollback)
+
+    # The original commit error should be raised again.
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated database commit failure",
+    ):
+        create_refresh_session(
+            db=db_session,
+            user_id=user.user_id,
+        )
+
+    # Verify rollback was called.
+    assert rollback_called is True
+
+    # Verify no incomplete refresh session was saved.
+    sessions = (
+        db_session.query(RefreshSession)
+        .filter(RefreshSession.user_id == user.user_id)
+        .all()
+    )
+
+    assert len(sessions) == 0
+
+    # Verify the database session remains usable.
+    existing_user = (
+        db_session.query(User)
+        .filter(User.user_id == user.user_id)
+        .first()
+    )
+
+    assert existing_user is not None
 
 # ============================================================
 # TEST 5: SUCCESSFUL TOKEN ROTATION
@@ -176,7 +234,74 @@ def test_rotate_refresh_token(db_session):
     assert replacement_session.revoked_at is None
 
     assert original_session.family_id == replacement_session.family_id
+# ============================================================
+# TEST 5B: ROLLBACK WHEN TOKEN ROTATION COMMIT FAILS
+# ============================================================
 
+def test_rotate_refresh_token_rolls_back_when_commit_fails(
+    db_session,
+    monkeypatch,
+):
+    user = create_test_user(db_session)
+
+    original_token = create_refresh_session(
+        db=db_session,
+        user_id=user.user_id,
+    )
+
+    rollback_called = False
+
+    original_rollback = db_session.rollback
+
+    # Simulate a failed database commit.
+    def fail_commit():
+        raise RuntimeError("Simulated rotation commit failure")
+
+    # Track and execute the actual rollback.
+    def tracked_rollback():
+        nonlocal rollback_called
+
+        rollback_called = True
+        original_rollback()
+
+    monkeypatch.setattr(db_session, "commit", fail_commit)
+    monkeypatch.setattr(db_session, "rollback", tracked_rollback)
+
+    # Rotation should fail and raise the original error.
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated rotation commit failure",
+    ):
+        rotate_refresh_token(
+            db=db_session,
+            raw_token=original_token,
+        )
+
+    assert rollback_called is True
+
+    # Refresh ORM objects after rollback.
+    db_session.expire_all()
+
+    sessions = (
+        db_session.query(RefreshSession)
+        .filter(RefreshSession.user_id == user.user_id)
+        .all()
+    )
+
+    # No replacement session should have been saved.
+    assert len(sessions) == 1
+
+    # The original token must remain active.
+    assert sessions[0].revoked_at is None
+
+    # The database session should remain usable.
+    existing_user = (
+        db_session.query(User)
+        .filter(User.user_id == user.user_id)
+        .first()
+    )
+
+    assert existing_user is not None
 
 # ============================================================
 # TEST 6: REJECT UNKNOWN REFRESH TOKEN
@@ -319,6 +444,63 @@ def test_logout_revokes_token_family(db_session):
     assert len(sessions) == 2
     assert all(session.revoked_at is not None for session in sessions)
 
+# ============================================================
+# TEST 9B: ROLLBACK WHEN TOKEN REVOCATION COMMIT FAILS
+# ============================================================
+
+def test_revoke_refresh_token_rolls_back_when_commit_fails(
+    db_session,
+    monkeypatch,
+):
+    user = create_test_user(db_session)
+
+    raw_token = create_refresh_session(
+        db=db_session,
+        user_id=user.user_id,
+    )
+
+    rollback_called = False
+    original_rollback = db_session.rollback
+
+    def fail_commit():
+        raise RuntimeError("Simulated revocation commit failure")
+
+    def tracked_rollback():
+        nonlocal rollback_called
+        rollback_called = True
+        original_rollback()
+
+    monkeypatch.setattr(db_session, "commit", fail_commit)
+    monkeypatch.setattr(db_session, "rollback", tracked_rollback)
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated revocation commit failure",
+    ):
+        revoke_refresh_token(
+            db=db_session,
+            raw_token=raw_token,
+        )
+
+    assert rollback_called is True
+
+    db_session.expire_all()
+
+    session = (
+        db_session.query(RefreshSession)
+        .filter(
+            RefreshSession.token_hash == hash_refresh_token(raw_token)
+        )
+        .first()
+    )
+
+    assert session is not None
+    assert session.revoked_at is None
+
+    # Confirm the session is still usable.
+    assert db_session.query(User).filter(
+        User.user_id == user.user_id
+    ).first() is not None
 
 # ============================================================
 # TEST 10: REVOKE ALL USER SESSIONS
@@ -356,6 +538,61 @@ def test_revoke_all_user_sessions(db_session):
     assert len(sessions) == 2
     assert all(session.revoked_at is not None for session in sessions)
 
+# ============================================================
+# TEST 10B: ROLLBACK WHEN REVOKING ALL USER SESSIONS FAILS
+# ============================================================
+
+def test_revoke_user_sessions_rolls_back_when_commit_fails(
+    db_session,
+    monkeypatch,
+):
+    user = create_test_user(db_session)
+
+    create_refresh_session(
+        db=db_session,
+        user_id=user.user_id,
+    )
+
+    create_refresh_session(
+        db=db_session,
+        user_id=user.user_id,
+    )
+
+    rollback_called = False
+    original_rollback = db_session.rollback
+
+    def fail_commit():
+        raise RuntimeError("Simulated user-session revocation failure")
+
+    def tracked_rollback():
+        nonlocal rollback_called
+        rollback_called = True
+        original_rollback()
+
+    monkeypatch.setattr(db_session, "commit", fail_commit)
+    monkeypatch.setattr(db_session, "rollback", tracked_rollback)
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated user-session revocation failure",
+    ):
+        revoke_user_sessions(
+            db=db_session,
+            user_id=user.user_id,
+        )
+
+    assert rollback_called is True
+
+    db_session.expire_all()
+
+    sessions = (
+        db_session.query(RefreshSession)
+        .filter(RefreshSession.user_id == user.user_id)
+        .all()
+    )
+
+    assert len(sessions) == 2
+    assert all(session.revoked_at is None for session in sessions)
 
 # ============================================================
 # TEST 11: CONCURRENT REFRESH TOKEN ROTATION

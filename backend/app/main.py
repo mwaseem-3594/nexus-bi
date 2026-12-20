@@ -2,6 +2,8 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from backend.app.api.routes.reports import router as reports_router
+from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
 
@@ -26,7 +28,6 @@ from backend.app.core.database import (
     close_database_connections,
     verify_database_connection,
 )
-
 
 
 # --------------------------------------------------
@@ -113,6 +114,22 @@ def health_check():
 
 
 # --------------------------------------------------
+# ANALYSIS ROUTES
+# Register before dynamic dataset routes.
+# --------------------------------------------------
+
+app.include_router(
+    analysis_router,
+    prefix="/api/v1/datasets",
+    tags=["Analysis"],
+)
+app.include_router(
+    reports_router,
+    prefix="/api/v1/reports",
+    tags=["Reports"],
+)
+
+# --------------------------------------------------
 # DATASET ROUTES
 # --------------------------------------------------
 
@@ -124,17 +141,6 @@ app.include_router(
 
 
 # --------------------------------------------------
-# ANALYSIS ROUTES
-# --------------------------------------------------
-
-app.include_router(
-    analysis_router,
-    prefix="/api/v1/datasets",
-    tags=["Analysis"],
-)
-
-
-# --------------------------------------------------
 # AUTHENTICATION ROUTES
 # --------------------------------------------------
 
@@ -142,4 +148,35 @@ app.include_router(
     auth_router,
     prefix="/api/v1/auth",
     tags=["Authentication"],
+)
+# --------------------------------------------------
+# REPORT ROUTES
+# --------------------------------------------------
+
+app.include_router(
+    reports_router,
+    prefix="/api/v1/reports",
+    tags=["Reports"],
+)
+# --------------------------------------------------
+# CORS CONFIGURATION
+# --------------------------------------------------
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+    ],
+    allow_credentials=True,
+    allow_methods=[
+        "GET",
+        "POST",
+        "DELETE",
+        "OPTIONS",
+    ],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-CSRF-Token",
+    ],
 )

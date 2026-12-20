@@ -8,6 +8,11 @@ from sqlalchemy.orm import Session
 from backend.app.core import tokens
 from backend.app.core.security import hash_password
 
+from backend.app.services.ingestion.loader import (
+    DataIngestionError,
+    EmptyDatasetError,
+    UnsupportedFileTypeError,
+)
 from backend.app.models import (
     Dataset,
     Organization,
@@ -315,6 +320,81 @@ def test_list_datasets(client):
     assert len(data["data"]["datasets"]) == 1
     assert data["data"]["datasets"][0]["filename"] == "sample.csv"
 
+    # Verify default pagination values.
+    assert data["data"]["page"] == 1
+    assert data["data"]["page_size"] == 20
+    assert data["data"]["total_pages"] == 1
+
+
+def test_list_datasets_pagination(client):
+    """Dataset listing supports pagination correctly."""
+
+    headers, _ = create_api_user(client, role="admin")
+
+    # Create three datasets.
+    for _ in range(3):
+        upload_response = upload_sample_csv(client, headers)
+        assert upload_response.status_code == 200
+
+    # Request the first page.
+    first_response = client.get(
+        "/api/v1/datasets?page=1&page_size=2",
+        headers=headers,
+    )
+
+    assert first_response.status_code == 200
+
+    first_data = first_response.json()["data"]
+
+    assert first_data["total_datasets"] == 3
+    assert first_data["page"] == 1
+    assert first_data["page_size"] == 2
+    assert first_data["total_pages"] == 2
+    assert len(first_data["datasets"]) == 2
+
+    # Request the second page.
+    second_response = client.get(
+        "/api/v1/datasets?page=2&page_size=2",
+        headers=headers,
+    )
+
+    assert second_response.status_code == 200
+
+    second_data = second_response.json()["data"]
+
+    assert second_data["total_datasets"] == 3
+    assert second_data["page"] == 2
+    assert second_data["page_size"] == 2
+    assert second_data["total_pages"] == 2
+    assert len(second_data["datasets"]) == 1
+
+    # Ensure both pages contain different datasets.
+    first_ids = {
+        dataset["dataset_id"]
+        for dataset in first_data["datasets"]
+    }
+    second_ids = {
+        dataset["dataset_id"]
+        for dataset in second_data["datasets"]
+    }
+
+    assert first_ids.isdisjoint(second_ids)
+
+
+def test_list_datasets_rejects_invalid_pagination(client):
+    """Invalid pagination parameters return HTTP 422."""
+
+    headers, _ = create_api_user(client, role="admin")
+
+    invalid_urls = [
+        "/api/v1/datasets?page=0",
+        "/api/v1/datasets?page_size=0",
+        "/api/v1/datasets?page_size=101",
+    ]
+
+    for url in invalid_urls:
+        response = client.get(url, headers=headers)
+        assert response.status_code == 422
 
 # --------------------------------------------------
 # 8. DATASET DETAILS TEST
@@ -1247,3 +1327,263 @@ def test_viewer_cannot_analyze_dataset(client):
     )
 
     assert temporary_analysis.status_code == 403
+
+
+# --------------------------------------------------
+# 25. ANALYSIS INPUT VALIDATION TESTS
+# --------------------------------------------------
+
+def test_temporary_analysis_rejects_unsupported_file_type(client):
+    """Temporary analysis rejects unsupported file extensions."""
+
+    headers, _ = create_api_user(client, role="admin")
+
+    response = client.post(
+        "/api/v1/datasets/analyze",
+        headers=headers,
+        files={
+            "file": (
+                "sample.txt",
+                "Some text data",
+                "text/plain",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == (
+        "Unsupported file type. Upload CSV or XLSX."
+    )
+
+
+def test_temporary_analysis_rejects_empty_file(client):
+    """Temporary analysis rejects an empty uploaded file."""
+
+    headers, _ = create_api_user(client, role="admin")
+
+    response = client.post(
+        "/api/v1/datasets/analyze",
+        headers=headers,
+        files={
+            "file": (
+                "empty.csv",
+                b"",
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == (
+        "The uploaded file is empty."
+    )
+
+
+def test_temporary_analysis_rejects_missing_filename():
+    """Temporary analysis rejects an upload without a filename."""
+
+    import asyncio
+    import io
+
+    from fastapi import HTTPException, UploadFile
+
+    uploaded_file = UploadFile(
+        filename=None,
+        file=io.BytesIO(b"product,amount\nTea,10\n"),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            analysis_routes.analyze_uploaded_dataset(
+                file=uploaded_file,
+                membership=None,
+            )
+        )
+
+    assert error.value.status_code == 400
+    assert error.value.detail == "No filename was provided."
+
+
+
+# --------------------------------------------------
+# 26. TEMPORARY ANALYSIS EXCEPTION TESTS
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "exception_class",
+    [
+        UnsupportedFileTypeError,
+        EmptyDatasetError,
+        DataIngestionError,
+    ],
+)
+def test_temporary_analysis_handles_ingestion_errors(
+    client,
+    monkeypatch,
+    exception_class,
+):
+    """Temporary analysis handles errors and removes temporary files."""
+
+    headers, _ = create_api_user(client, role="admin")
+
+    error_message = "Test ingestion error"
+    temporary_file_path = None
+
+    def raise_analysis_error(file_path):
+        nonlocal temporary_file_path
+
+        temporary_file_path = file_path
+
+        raise exception_class(error_message)
+
+    monkeypatch.setattr(
+        analysis_routes,
+        "analyze_file",
+        raise_analysis_error,
+    )
+
+    response = client.post(
+        "/api/v1/datasets/analyze",
+        headers=headers,
+        files={
+            "file": (
+                "sample.csv",
+                "product,amount\nTea,10\n",
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == error_message
+
+    # Verify temporary file cleanup after an error.
+    assert temporary_file_path is not None
+    assert not temporary_file_path.exists()
+    assert not temporary_file_path.parent.exists()
+
+
+# --------------------------------------------------
+# 27. STORED ANALYSIS EXCEPTION TESTS
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "exception_class",
+    [
+        UnsupportedFileTypeError,
+        EmptyDatasetError,
+        DataIngestionError,
+    ],
+)
+def test_stored_analysis_handles_ingestion_errors(
+    client,
+    monkeypatch,
+    exception_class,
+):
+    """Stored analysis converts ingestion errors into HTTP 400."""
+
+    headers, _ = create_api_user(client, role="admin")
+
+    upload_response = upload_sample_csv(client, headers)
+
+    assert upload_response.status_code == 200
+
+    dataset_id = upload_response.json()["data"]["dataset_id"]
+
+    error_message = "Test ingestion error"
+
+    def raise_analysis_error(file_path):
+        raise exception_class(error_message)
+
+    monkeypatch.setattr(
+        analysis_routes,
+        "analyze_file",
+        raise_analysis_error,
+    )
+
+    response = client.post(
+        f"/api/v1/datasets/{dataset_id}/analyze",
+        headers=headers,
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == error_message
+
+
+# --------------------------------------------------
+# 28. DATABASE FAILURE DURING UPLOAD
+# --------------------------------------------------
+
+def test_upload_database_failure_removes_physical_file(
+    client,
+    monkeypatch,
+):
+    """
+    A database failure during upload must:
+    1. Roll back the database transaction.
+    2. Remove the uploaded physical file.
+    3. Leave no dataset record behind.
+    """
+
+    import asyncio
+    import io
+
+    from fastapi import UploadFile
+
+    # Create an organization before simulating the failure.
+    _, organization_id = create_api_user(
+        client,
+        role="admin",
+    )
+
+    session_factory = client.app.state.test_session_local
+
+    # Simulate a database commit failure.
+    def fail_commit(self):
+        raise RuntimeError("Simulated database failure.")
+
+    monkeypatch.setattr(
+        Session,
+        "commit",
+        fail_commit,
+    )
+
+    uploaded_file = UploadFile(
+        filename="failed_upload.csv",
+        file=io.BytesIO(
+            b"product,amount\nTea,10\nRice,20\n"
+        ),
+    )
+
+    # Attempt to store the file.
+    with session_factory() as db:
+        with pytest.raises(
+            RuntimeError,
+            match="Simulated database failure.",
+        ):
+            asyncio.run(
+                storage_service.store_dataset(
+                    file=uploaded_file,
+                    organization_id=organization_id,
+                    db=db,
+                )
+            )
+
+    # Verify that no physical file remains.
+    remaining_files = list(
+        storage_service.DATASETS_DIR.iterdir()
+    )
+
+    assert remaining_files == []
+
+    # Verify that no dataset record was saved.
+    with session_factory() as db:
+        dataset_count = (
+            db.query(Dataset)
+            .filter(
+                Dataset.organization_id == organization_id
+            )
+            .count()
+        )
+
+        assert dataset_count == 0

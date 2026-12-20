@@ -1,8 +1,8 @@
-﻿
-from typing import Literal
+﻿from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.app.schemas.quality import DataQualityReportSchema
 from backend.app.schemas.profiling import DatasetProfileSchema
 from backend.app.schemas.validation import DatasetValidationSchema
 from backend.app.schemas.metrics import SalesMetricsSchema
@@ -30,17 +30,13 @@ class DatasetAnalysisResponse(BaseModel):
     message: str
 
     profile: DatasetProfileSchema
+    data_quality: DataQualityReportSchema | None = None
     validation: DatasetValidationSchema
 
     metrics: SalesMetricsSchema | None = None
-
     product_profitability: list[ProductProfitabilitySchema] | None = None
-
     category_profitability: list[CategoryProfitabilitySchema] | None = None
-
-    # Sales Growth Analytics
     sales_growth: SalesGrowthAnalyticsSchema | None = None
-
     insights: list[BusinessInsightSchema] | None = None
 
     file_name: str | None = None

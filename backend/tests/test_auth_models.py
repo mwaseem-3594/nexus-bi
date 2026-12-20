@@ -77,7 +77,7 @@ def test_auth_models_create_and_relationships_work():
             original_filename="sales.csv",
             stored_filename="random.csv",
             storage_path="storage/datasets/random.csv",
-            file_type=".csv",
+            file_type="csv",
             file_size_bytes=100,
         )
 

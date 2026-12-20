@@ -65,12 +65,11 @@ def set_auth_cookies(
         key=CSRF_COOKIE_NAME,
         value=csrf_token,
         max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
-        path=AUTH_COOKIE_PATH,
+        path="/",
         secure=AUTH_COOKIE_SECURE,
         httponly=False,
         samesite=AUTH_COOKIE_SAMESITE,
     )
-
 
 def clear_auth_cookies(response: Response) -> None:
     """Delete authentication cookies using matching cookie attributes."""
@@ -85,12 +84,11 @@ def clear_auth_cookies(response: Response) -> None:
 
     response.delete_cookie(
         key=CSRF_COOKIE_NAME,
-        path=AUTH_COOKIE_PATH,
+        path="/",
         secure=AUTH_COOKIE_SECURE,
         httponly=False,
         samesite=AUTH_COOKIE_SAMESITE,
     )
-
 
 def validate_csrf(
     csrf_cookie: str | None,

@@ -11,6 +11,10 @@ from backend.app.schemas.profiling import (
     ColumnProfileSchema,
     DatasetProfileSchema,
 )
+from backend.app.schemas.quality import (
+    DataQualityIssueSchema,
+    DataQualityReportSchema,
+)
 from backend.app.schemas.dataset import (
     DatasetUploadResponse,
     DatasetListItemSchema,
@@ -22,6 +26,8 @@ from backend.app.schemas.dataset import (
 from backend.app.schemas.analysis import DatasetAnalysisResponse
 
 __all__ = [
+    "DataQualityIssueSchema",
+    "DataQualityReportSchema",
     "SalesMetricsSchema",
     "BusinessInsightSchema",
     "ValidationIssueSchema",

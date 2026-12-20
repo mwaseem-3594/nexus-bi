@@ -47,6 +47,9 @@ class DatasetListData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     total_datasets: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1, le=100)
+    total_pages: int = Field(ge=0)
     datasets: list[DatasetListItemSchema]
 
 

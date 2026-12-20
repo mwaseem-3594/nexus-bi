@@ -125,6 +125,22 @@ def _create_session_record(
     db.add(session)
 
 
+def _commit_with_rollback(db: Session) -> None:
+    """
+    Commit the current transaction.
+
+    If the commit fails, roll back the transaction
+    and re-raise the original exception.
+    """
+
+    try:
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+
 # --------------------------------------------------
 # CREATE REFRESH SESSION
 # --------------------------------------------------
@@ -153,7 +169,7 @@ def create_refresh_session(
         raw_token=raw_token,
     )
 
-    db.commit()
+    _commit_with_rollback(db)
 
     return raw_token
 
@@ -161,7 +177,6 @@ def create_refresh_session(
 # --------------------------------------------------
 # ROTATE REFRESH TOKEN
 # --------------------------------------------------
-
 
 def rotate_refresh_token(
     db: Session,
@@ -226,7 +241,7 @@ def rotate_refresh_token(
 
         if session.revoked_at is not None:
             _revoke_family(db, family_id)
-            db.commit()
+            _commit_with_rollback(db)
 
             raise RefreshTokenReuseError(
                 "Refresh token reuse detected. Please log in again."
@@ -234,7 +249,7 @@ def rotate_refresh_token(
 
         if _ensure_utc(session.expires_at) <= now:
             _revoke_family(db, family_id)
-            db.commit()
+            _commit_with_rollback(db)
 
             raise InvalidRefreshTokenError(
                 "Refresh token has expired."
@@ -266,7 +281,6 @@ def rotate_refresh_token(
     return new_raw_token, user_id
 
 
-
 # --------------------------------------------------
 # REVOKE TOKEN FAMILY
 # --------------------------------------------------
@@ -278,7 +292,7 @@ def revoke_token_family(
     """Revoke all active refresh tokens in a token family."""
 
     _revoke_family(db, family_id)
-    db.commit()
+    _commit_with_rollback(db)
 
 
 # --------------------------------------------------
@@ -310,7 +324,7 @@ def revoke_refresh_token(
         return
 
     _revoke_family(db, session.family_id)
-    db.commit()
+    _commit_with_rollback(db)
 
 
 # --------------------------------------------------
@@ -337,4 +351,4 @@ def revoke_user_sessions(
     for session in sessions:
         session.revoked_at = now
 
-    db.commit()
+    _commit_with_rollback(db)

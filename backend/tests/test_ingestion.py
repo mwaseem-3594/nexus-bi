@@ -143,3 +143,70 @@ def test_csv_restocked_values_are_normalized(tmp_path):
         True,
         False,
     ]
+
+
+# TEST 11: Load CSV with UTF-8 characters
+def test_load_utf8_csv(tmp_path):
+
+    file_path = tmp_path / "utf8.csv"
+
+    file_path.write_text(
+        "Name,City\nAli,Lahore\nAhmed,Peshawar\n",
+        encoding="utf-8",
+    )
+
+    loaded = load_dataset(file_path)
+
+    assert loaded.shape == (2, 2)
+    assert loaded["Name"].tolist() == ["Ali", "Ahmed"]
+
+
+# TEST 12: Load CSV with CP1252 encoding
+def test_load_cp1252_csv(tmp_path):
+
+    file_path = tmp_path / "cp1252.csv"
+
+    file_path.write_bytes(
+        "Name,City\nJosé,Lahore\n".encode("cp1252")
+    )
+
+    loaded = load_dataset(file_path)
+
+    assert loaded.shape == (1, 2)
+    assert loaded["Name"].iloc[0] == "José"
+
+
+# TEST 13: Reject corrupted Excel file
+def test_corrupted_excel_file(tmp_path):
+
+    file_path = tmp_path / "corrupted.xlsx"
+    file_path.write_text("This is not a valid Excel file.")
+
+    with pytest.raises(DataIngestionError):
+        load_dataset(file_path)
+
+
+# TEST 14: Reject invalid Excel worksheet
+def test_invalid_excel_sheet(tmp_path):
+
+    file_path = tmp_path / "sample.xlsx"
+
+    dataframe = pd.DataFrame({
+        "Name": ["Ali", "Ahmed"],
+        "Age": [20, 22],
+    })
+
+    dataframe.to_excel(file_path, index=False)
+
+    with pytest.raises(DataIngestionError):
+        load_dataset(file_path, sheet_name="MissingSheet")
+
+
+# TEST 15: Reject unsupported XLS format
+def test_unsupported_xls_format(tmp_path):
+
+    file_path = tmp_path / "sample.xls"
+    file_path.write_text("Test file")
+
+    with pytest.raises(UnsupportedFileTypeError):
+        load_dataset(file_path)
