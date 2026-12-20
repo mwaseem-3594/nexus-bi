@@ -43,3 +43,5 @@ storage/datasets/
 
 # Review archives
 *_review.zip
+# Backup files
+*.bak
