@@ -150,15 +150,6 @@ app.include_router(
     tags=["Authentication"],
 )
 # --------------------------------------------------
-# REPORT ROUTES
-# --------------------------------------------------
-
-app.include_router(
-    reports_router,
-    prefix="/api/v1/reports",
-    tags=["Reports"],
-)
-# --------------------------------------------------
 # CORS CONFIGURATION
 # --------------------------------------------------
 
