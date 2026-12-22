@@ -1,7 +1,9 @@
+from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
+
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import (
@@ -56,8 +58,12 @@ def _percentage(value) -> str:
     if value is None:
         return "N/A"
 
-    return f"{value:,.2f}%"
+    rounded_value = Decimal(str(value)).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
+    )
 
+    return f"{rounded_value:,.2f}%"
 
 def _build_styles():
     styles = getSampleStyleSheet()

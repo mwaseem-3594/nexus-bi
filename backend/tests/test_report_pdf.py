@@ -7,6 +7,12 @@ from test_analysis_history import (
     create_user_for_existing_org,
 )
 
+def test_percentage_uses_round_half_up():
+    assert pdf_generator._percentage(14.975) == "14.98%"
+    assert pdf_generator._percentage(14.9749) == "14.97%"
+    assert pdf_generator._percentage(1234.5) == "1,234.50%"
+    assert pdf_generator._percentage(None) == "N/A"
+
 
 def test_authenticated_user_can_download_report_pdf(
     client,
