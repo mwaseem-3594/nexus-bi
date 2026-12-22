@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from uuid import uuid4
 
+from backend.app.core.limits import MAX_FILE_SIZE, UPLOAD_CHUNK_SIZE
+
 from fastapi import UploadFile
 from sqlalchemy.orm import Session
 
@@ -18,7 +20,7 @@ from backend.app.services.ingestion.loader import load_dataset
 
 logger = logging.getLogger(__name__)
 
-MAX_FILE_SIZE = 25 * 1024 * 1024
+
 
 ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
 
@@ -97,7 +99,7 @@ async def store_dataset(
         with destination.open("xb") as output_file:
 
             while True:
-                chunk = await file.read(1024 * 1024)
+                chunk = await file.read(UPLOAD_CHUNK_SIZE)
 
                 if not chunk:
                     break

@@ -210,3 +210,145 @@ def test_unsupported_xls_format(tmp_path):
 
     with pytest.raises(UnsupportedFileTypeError):
         load_dataset(file_path)
+
+
+# INGESTION LIMIT REGRESSION TESTS
+
+def test_csv_rejects_too_many_columns(tmp_path, monkeypatch):
+    from backend.app.services.ingestion import loader
+
+    monkeypatch.setattr(loader, "MAX_DATASET_COLUMNS", 2)
+
+    file_path = tmp_path / "too_many_columns.csv"
+    file_path.write_text(
+        "one,two,three\n1,2,3\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(loader.DataIngestionError, match="columns"):
+        loader.load_dataset(file_path)
+
+
+def test_csv_rejects_too_many_rows(tmp_path, monkeypatch):
+    from backend.app.services.ingestion import loader
+
+    monkeypatch.setattr(loader, "MAX_DATASET_ROWS", 2)
+
+    file_path = tmp_path / "too_many_rows.csv"
+    file_path.write_text(
+        "value\n1\n2\n3\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(loader.DataIngestionError, match="rows"):
+        loader.load_dataset(file_path)
+
+
+def test_csv_rejects_too_many_cells(tmp_path, monkeypatch):
+    from backend.app.services.ingestion import loader
+
+    monkeypatch.setattr(loader, "MAX_DATASET_CELLS", 4)
+
+    file_path = tmp_path / "too_many_cells.csv"
+    file_path.write_text(
+        "one,two\n1,2\n3,4\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(loader.DataIngestionError, match="cells"):
+        loader.load_dataset(file_path)
+
+
+def test_csv_rejects_rows_wider_than_header(tmp_path):
+    file_path = tmp_path / "irregular.csv"
+    file_path.write_text(
+        "one,two\n1,2,3\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(DataIngestionError, match="header"):
+        load_dataset(file_path)
+
+
+def test_xlsx_rejects_excessive_expanded_size(tmp_path, monkeypatch):
+    import zipfile
+
+    from backend.app.services.ingestion import loader
+
+    monkeypatch.setattr(
+        loader,
+        "MAX_XLSX_UNCOMPRESSED_SIZE",
+        20,
+    )
+
+    file_path = tmp_path / "expanded.xlsx"
+
+    with zipfile.ZipFile(
+        file_path,
+        "w",
+        compression=zipfile.ZIP_STORED,
+    ) as archive:
+        archive.writestr("content.xml", b"x" * 21)
+
+    with pytest.raises(
+        loader.DataIngestionError,
+        match="expanded size",
+    ):
+        loader.load_dataset(file_path)
+
+# NEXUS BI XLSX DIMENSION REGRESSION TESTS
+
+def test_xlsx_rejects_too_many_rows(tmp_path, monkeypatch):
+    import pandas as pd
+    from backend.app.services.ingestion import loader
+
+    monkeypatch.setattr(loader, "MAX_DATASET_ROWS", 2)
+
+    file_path = tmp_path / "too_many_rows.xlsx"
+    pd.DataFrame({
+        "Product": ["A", "B", "C"],
+        "Sales": [10, 20, 30],
+    }).to_excel(file_path, index=False)
+
+    with pytest.raises(loader.DataIngestionError, match="(?i)rows"):
+        loader._validate_xlsx_dimensions(file_path, 0)
+
+
+def test_xlsx_rejects_too_many_columns(tmp_path, monkeypatch):
+    import pandas as pd
+    from backend.app.services.ingestion import loader
+
+    monkeypatch.setattr(loader, "MAX_DATASET_COLUMNS", 2)
+
+    file_path = tmp_path / "too_many_columns.xlsx"
+    pd.DataFrame({
+        "Product": ["A"],
+        "Sales": [10],
+        "Region": ["North"],
+    }).to_excel(file_path, index=False)
+
+    with pytest.raises(loader.DataIngestionError, match="(?i)columns"):
+        loader._validate_xlsx_dimensions(file_path, 0)
+
+
+def test_xlsx_rejects_too_many_cells(tmp_path, monkeypatch):
+    import pandas as pd
+    from backend.app.services.ingestion import loader
+
+    monkeypatch.setattr(loader, "MAX_DATASET_CELLS", 4)
+
+    file_path = tmp_path / "too_many_cells.xlsx"
+    pd.DataFrame({
+        "Product": ["A", "B"],
+        "Sales": [10, 20],
+    }).to_excel(file_path, index=False)
+
+    with pytest.raises(loader.DataIngestionError, match="(?i)cells"):
+        loader._validate_xlsx_dimensions(file_path, 0)
+
+def test_xlsx_rejects_corrupt_archive(tmp_path):
+    file_path = tmp_path / "corrupt.xlsx"
+    file_path.write_bytes(b"This is not a valid Excel archive.")
+
+    with pytest.raises(DataIngestionError, match="Unable to read the file"):
+        load_dataset(file_path)

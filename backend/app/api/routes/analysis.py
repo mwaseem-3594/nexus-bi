@@ -1,7 +1,12 @@
-﻿
+
 import logging
 import tempfile
 from pathlib import Path
+
+from backend.app.core.limits import (
+    MAX_FILE_SIZE,
+    UPLOAD_CHUNK_SIZE,
+)
 from pydantic import ValidationError
 
 from fastapi import (
@@ -46,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-MAX_FILE_SIZE = 25 * 1024 * 1024
+
 ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
 
 def check_report_availability(
@@ -172,7 +177,7 @@ async def analyze_uploaded_dataset(
             with open(temp_path, "wb") as output_file:
 
                 while True:
-                    chunk = await file.read(1024 * 1024)
+                    chunk = await file.read(UPLOAD_CHUNK_SIZE)
 
                     if not chunk:
                         break
