@@ -321,7 +321,32 @@ def validate_dataset(
             )
 
     # 8. Discount cannot be negative or exceed the line's gross value.
-    line_gross = quantity * unit_price
+    with np.errstate(over="ignore", invalid="ignore"):
+        line_gross = quantity * unit_price
+
+    valid_line_inputs = (
+        quantity.notna()
+        & np.isfinite(quantity)
+        & (quantity > 0)
+        & unit_price.notna()
+        & np.isfinite(unit_price)
+        & (unit_price >= 0)
+    )
+
+    invalid_line_gross_mask = (
+        valid_line_inputs
+        & ~np.isfinite(line_gross)
+    )
+
+    invalid_line_gross_rows = rows_for(invalid_line_gross_mask)
+
+    if invalid_line_gross_rows:
+        add_issue(
+            "error",
+            "INVALID_LINE_GROSS",
+            "Quantity multiplied by Unit_Price must produce a finite line gross.",
+            invalid_line_gross_rows,
+        )
 
     invalid_discount_mask = (
         discount.isna()

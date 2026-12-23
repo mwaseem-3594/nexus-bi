@@ -231,3 +231,15 @@ def test_return_rejects_nonexistent_original_sale():
 
     with pytest.raises(ValueError, match="does not exist"):
         calculate_sales_metrics(dataframe)
+
+
+def test_rejects_unrepresentable_monetary_result():
+    dataframe = make_sales_dataframe()
+    dataframe["Unit_Price"] = [1e308]
+    dataframe["Cost_Price"] = [1e308]
+
+    with pytest.raises(
+        ValueError,
+        match="supported numeric range",
+    ):
+        calculate_sales_metrics(dataframe)

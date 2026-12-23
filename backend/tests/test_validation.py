@@ -473,3 +473,35 @@ def test_return_before_original_sale_in_dataframe_passes():
 
     assert report["status"] == "passed"
     assert report["error_count"] == 0
+
+
+def test_rejects_overflowed_line_gross():
+    dataframe = load_clean_data()
+
+    sale_index = dataframe.index[
+        dataframe["Transaction_Type"].eq("Sale")
+    ][0]
+    sale_position = dataframe.index.get_loc(sale_index)
+
+    numeric_columns = [
+        "Quantity",
+        "Unit_Price",
+        "Cost_Price",
+        "Discount_Amount",
+    ]
+
+    dataframe[numeric_columns] = dataframe[numeric_columns].astype(float)
+
+    dataframe.loc[
+        sale_index,
+        numeric_columns,
+    ] = [1e308, 1e308, 1e308, 0]
+
+    result = validate_dataset(dataframe)
+
+    assert result["status"] == "failed"
+    assert any(
+        issue["code"] == "INVALID_LINE_GROSS"
+        and sale_position + 2 in issue["row_numbers"]
+        for issue in result["errors"]
+    )

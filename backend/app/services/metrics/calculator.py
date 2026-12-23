@@ -56,8 +56,21 @@ def _to_decimal(value, column: str, row_number: int) -> Decimal:
 
 
 def _money(value: Decimal) -> float:
-    """Round a monetary result to two decimal places."""
-    return float(value.quantize(CENT, rounding=ROUND_HALF_UP))
+    """Round a monetary result to two decimal places safely."""
+    try:
+        rounded = value.quantize(CENT, rounding=ROUND_HALF_UP)
+        result = float(rounded)
+    except (InvalidOperation, OverflowError, ValueError):
+        raise ValueError(
+            "Calculated monetary value exceeds the supported numeric range."
+        ) from None
+
+    if not np.isfinite(result):
+        raise ValueError(
+            "Calculated monetary value exceeds the supported numeric range."
+        )
+
+    return result
 
 
 def _normalize_identifier(value) -> str | None:
