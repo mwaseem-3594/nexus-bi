@@ -408,7 +408,89 @@ def test_return_category_must_match_original_sale():
     assert return_index + 2 in category_issue["row_numbers"]
 
 
-# TEST 11: Return can appear before its original sale in the dataset
+# TEST 11: Return product name must match the original sale
+def test_return_product_name_must_match_original_sale():
+
+    df = load_clean_data()
+
+    return_index = df.index[
+        df["Transaction_Type"] == "Return"
+    ][0]
+
+    original_line_id = str(
+        df.loc[return_index, "Original_Line_ID"]
+    ).strip()
+
+    sale_rows = df[
+        (df["Transaction_Type"] == "Sale")
+        & (
+            df["Line_ID"].astype(str).str.strip()
+            == original_line_id
+        )
+    ]
+
+    assert len(sale_rows) == 1
+
+    df.loc[
+        return_index, "Product_Name"
+    ] = "Different Product Name"
+
+    report = validate_dataset(df)
+
+    error_codes = {
+        issue["code"] for issue in report["errors"]
+    }
+
+    assert report["status"] == "failed"
+    assert "RETURN_PRODUCT_NAME_MISMATCH" in error_codes
+
+    name_issue = next(
+        issue
+        for issue in report["errors"]
+        if issue["code"] == "RETURN_PRODUCT_NAME_MISMATCH"
+    )
+
+    assert return_index + 2 in name_issue["row_numbers"]
+
+
+# TEST 12: Product names with surrounding whitespace must match
+def test_return_product_name_with_surrounding_whitespace_passes():
+
+    df = load_clean_data()
+
+    return_index = df.index[
+        df["Transaction_Type"] == "Return"
+    ][0]
+
+    original_line_id = str(
+        df.loc[return_index, "Original_Line_ID"]
+    ).strip()
+
+    sale_rows = df[
+        (df["Transaction_Type"] == "Sale")
+        & (
+            df["Line_ID"].astype(str).str.strip()
+            == original_line_id
+        )
+    ]
+
+    assert len(sale_rows) == 1
+
+    original_product_name = str(
+        sale_rows.iloc[0]["Product_Name"]
+    ).strip()
+
+    df.loc[
+        return_index, "Product_Name"
+    ] = f"  {original_product_name}  "
+
+    report = validate_dataset(df)
+
+    assert report["status"] == "passed"
+    assert report["error_count"] == 0
+
+
+# TEST 13: Return can appear before its original sale in the dataset
 def test_return_before_original_sale_in_dataframe_passes():
 
     df = load_clean_data()

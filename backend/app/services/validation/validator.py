@@ -459,6 +459,7 @@ def validate_dataset(
             {
                 "order_id": normalize_key(row["Order_ID"]),
                 "product_id": normalize_key(row["Product_ID"]),
+                "product_name": normalize_key(row["Product_Name"]),
                 "category": normalize_key(row["Category"]),
                 "date": parsed_dates.iloc[position],
                 "quantity": to_finite_decimal(
@@ -471,6 +472,7 @@ def validate_dataset(
     ambiguous_reference_rows: list[int] = []
     mismatch_rows: list[int] = []
     category_mismatch_rows: list[int] = []
+    product_name_mismatch_rows: list[int] = []
     before_sale_rows: list[int] = []
 
     returned_quantities: dict[
@@ -531,6 +533,16 @@ def validate_dataset(
             and return_category != original_sale["category"]
         ):
             category_mismatch_rows.append(spreadsheet_row)
+
+        # Return product name must match the original sale product name.
+        return_product_name = normalize_key(row["Product_Name"])
+
+        if (
+            return_product_name is not None
+            and original_sale["product_name"] is not None
+            and return_product_name != original_sale["product_name"]
+        ):
+            product_name_mismatch_rows.append(spreadsheet_row)
 
         return_date = parsed_dates.iloc[position]
         sale_date = original_sale["date"]
@@ -593,6 +605,14 @@ def validate_dataset(
             "RETURN_CATEGORY_MISMATCH",
             "Return category does not match the original sale category.",
             category_mismatch_rows,
+        )
+
+    if product_name_mismatch_rows:
+        add_issue(
+            "error",
+            "RETURN_PRODUCT_NAME_MISMATCH",
+            "Return product name does not match the original sale product name.",
+            product_name_mismatch_rows,
         )
 
     if before_sale_rows:
