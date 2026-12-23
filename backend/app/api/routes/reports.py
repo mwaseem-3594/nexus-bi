@@ -83,6 +83,14 @@ def get_business_performance_report(
                     "for retail-compatible analyses."
                 ),
             )
+        if validated_analysis.data_quality is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Saved analysis is missing its data quality report. "
+                    "Please run the analysis again."
+                ),
+            )
 
         report = generate_business_performance_report(
             analysis_data=analysis.result,

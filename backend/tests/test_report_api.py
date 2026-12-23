@@ -250,3 +250,41 @@ def test_json_report_handles_invalid_saved_analysis(
     assert response.json()["error"]["message"] == (
         "Saved analysis data is invalid. Report could not be generated."
     )
+
+
+def test_json_report_rejects_missing_data_quality(
+    client,
+    monkeypatch,
+):
+    headers, _, analysis_id = create_report_analysis(
+        client,
+        monkeypatch,
+    )
+
+    session_factory = client.app.state.test_session_local
+
+    with session_factory() as db:
+        analysis = (
+            db.query(AnalysisRun)
+            .filter(AnalysisRun.analysis_id == analysis_id)
+            .first()
+        )
+
+        assert analysis is not None
+
+        updated_result = dict(analysis.result)
+        updated_result["data_quality"] = None
+
+        analysis.result = updated_result
+        db.commit()
+
+    response = client.get(
+        f"/api/v1/reports/{analysis_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == (
+        "Saved analysis is missing its data quality report. "
+        "Please run the analysis again."
+    )
