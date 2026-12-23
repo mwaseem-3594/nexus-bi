@@ -266,3 +266,10 @@ def test_products_are_sorted_by_gross_profit_descending():
         50.00,
         10.00,
     ]
+
+def test_rejects_unrepresentable_product_quantity():
+    dataframe = make_product_dataframe()
+    dataframe["Quantity"] = ["1e309", "1e309"]
+
+    with pytest.raises(ValueError, match="Calculated quantity exceeds"):
+        calculate_product_profitability(dataframe)

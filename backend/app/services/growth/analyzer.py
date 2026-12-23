@@ -4,7 +4,13 @@
 from __future__ import annotations
 
 from datetime import date
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import (
+    Decimal,
+    DecimalException,
+    InvalidOperation,
+    ROUND_HALF_UP,
+)
+import math
 
 import pandas as pd
 
@@ -41,15 +47,38 @@ def _to_decimal(value, column: str, row_number: int) -> Decimal:
     return number
 
 
-def _money(value: Decimal) -> float:
-    """Round a monetary result to two decimal places."""
+def _safe_float(
+    value: Decimal,
+    result_type: str,
+    places: Decimal | None = None,
+) -> float:
+    """Convert a Decimal result into a finite float safely."""
 
-    return float(
-        value.quantize(
-            CENT,
-            rounding=ROUND_HALF_UP,
+    try:
+        rounded = (
+            value.quantize(places, rounding=ROUND_HALF_UP)
+            if places is not None
+            else value
         )
-    )
+        result = float(rounded)
+
+    except (DecimalException, OverflowError, ValueError):
+        raise ValueError(
+            f"Calculated {result_type} exceeds the supported numeric range."
+        ) from None
+
+    if not rounded.is_finite() or not math.isfinite(result):
+        raise ValueError(
+            f"Calculated {result_type} exceeds the supported numeric range."
+        )
+
+    return result
+
+
+def _money(value: Decimal) -> float:
+    """Round a monetary result to two decimal places safely."""
+
+    return _safe_float(value, "monetary result", CENT)
 
 
 def _parse_transaction_dates(dataframe: pd.DataFrame) -> list[date]:
@@ -283,15 +312,22 @@ def calculate_sales_growth(dataframe: pd.DataFrame) -> dict:
             )
 
             if previous_revenue > ZERO:
-                growth_percentage = (
-                    revenue_change
-                    / previous_revenue
-                    * Decimal("100")
-                )
+                try:
+                    growth_percentage = (
+                        revenue_change
+                        / previous_revenue
+                        * Decimal("100")
+                    )
+                except DecimalException:
+                    raise ValueError(
+                        "Calculated growth percentage exceeds the "
+                        "supported numeric range."
+                    ) from None
 
-                growth_percentage = growth_percentage.quantize(
+                growth_percentage = _safe_float(
+                    growth_percentage,
+                    "growth percentage",
                     Decimal("0.0001"),
-                    rounding=ROUND_HALF_UP,
                 )
 
             else:
@@ -310,11 +346,7 @@ def calculate_sales_growth(dataframe: pd.DataFrame) -> dict:
                 if revenue_change is not None
                 else None
             ),
-            "growth_percentage": (
-                float(growth_percentage)
-                if growth_percentage is not None
-                else None
-            ),
+            "growth_percentage": growth_percentage,
         })
 
         previous_revenue = current_revenue

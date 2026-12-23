@@ -243,3 +243,24 @@ def test_rejects_unrepresentable_monetary_result():
         match="supported numeric range",
     ):
         calculate_sales_metrics(dataframe)
+
+def test_rejects_unrepresentable_quantity_result():
+    dataframe = make_sales_dataframe()
+    dataframe["Quantity"] = ["1e309"]
+    dataframe["Unit_Price"] = [0]
+    dataframe["Cost_Price"] = [0]
+    dataframe["Discount_Amount"] = [0]
+
+    with pytest.raises(ValueError, match="Calculated quantity exceeds"):
+        calculate_sales_metrics(dataframe)
+
+
+def test_rejects_unrepresentable_percentage_result():
+    dataframe = make_sales_dataframe()
+    dataframe["Quantity"] = [1]
+    dataframe["Unit_Price"] = ["1e-300"]
+    dataframe["Cost_Price"] = ["1e25"]
+    dataframe["Discount_Amount"] = [0]
+
+    with pytest.raises(ValueError, match="Calculated percentage exceeds"):
+        calculate_sales_metrics(dataframe)

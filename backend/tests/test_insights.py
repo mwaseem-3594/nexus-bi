@@ -933,3 +933,21 @@ def test_profitability_insights_include_evidence_and_recommendations():
 
         assert isinstance(insight["recommendation"], str)
         assert insight["recommendation"].strip()
+
+
+def test_rejects_unrepresentable_insight_revenue():
+    dataframe = make_test_dataframe().astype({"Unit_Price": "object"})
+    dataframe.loc[0, "Unit_Price"] = "1e30"
+
+    with pytest.raises(ValueError, match="supported numeric range"):
+        analyze_sales_insights(dataframe)
+
+
+def test_rejects_unrepresentable_insight_quantity():
+    dataframe = make_test_dataframe().astype({"Quantity": "object"})
+    dataframe.loc[0, "Quantity"] = "1e400"
+    dataframe.loc[0, "Unit_Price"] = 0
+    dataframe.loc[0, "Discount_Amount"] = 0
+
+    with pytest.raises(ValueError, match="sold quantity"):
+        analyze_sales_insights(dataframe)

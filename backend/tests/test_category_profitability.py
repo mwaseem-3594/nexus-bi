@@ -204,3 +204,10 @@ def test_empty_dataframe_is_rejected():
 
     with pytest.raises(ValueError, match="empty"):
         calculate_category_profitability(dataframe)
+
+def test_rejects_unrepresentable_category_quantity():
+    dataframe = make_category_dataframe()
+    dataframe["Quantity"] = ["1e309", "1e309"]
+
+    with pytest.raises(ValueError, match="Calculated quantity exceeds"):
+        calculate_category_profitability(dataframe)

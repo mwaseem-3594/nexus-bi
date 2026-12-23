@@ -297,3 +297,22 @@ def test_returns_pkr_currency():
     result = calculate_sales_growth(dataframe)
 
     assert result["currency"] == "PKR"
+
+
+def test_rejects_unrepresentable_monetary_result():
+    dataframe = make_transactions([
+        ("2025-01-10", "Sale", 1, "1e30", 0),
+    ])
+
+    with pytest.raises(ValueError, match="monetary result"):
+        calculate_sales_growth(dataframe)
+
+
+def test_rejects_unrepresentable_growth_percentage():
+    dataframe = make_transactions([
+        ("2025-01-10", "Sale", 1, "1e-10", 0),
+        ("2025-02-10", "Sale", 1, "1e20", 0),
+    ])
+
+    with pytest.raises(ValueError, match="growth percentage"):
+        calculate_sales_growth(dataframe)

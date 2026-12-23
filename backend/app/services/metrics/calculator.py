@@ -55,6 +55,33 @@ def _to_decimal(value, column: str, row_number: int) -> Decimal:
     return number
 
 
+def _safe_float(
+    value: Decimal,
+    result_type: str,
+    precision: Decimal | None = None,
+) -> float:
+    """Convert a Decimal result to a finite float safely."""
+    try:
+        if not value.is_finite():
+            raise ValueError
+
+        if precision is not None:
+            value = value.quantize(precision, rounding=ROUND_HALF_UP)
+
+        result = float(value)
+    except (InvalidOperation, OverflowError, ValueError):
+        raise ValueError(
+            f"Calculated {result_type} exceeds the supported numeric range."
+        ) from None
+
+    if not np.isfinite(result):
+        raise ValueError(
+            f"Calculated {result_type} exceeds the supported numeric range."
+        )
+
+    return result
+
+
 def _money(value: Decimal) -> float:
     """Round a monetary result to two decimal places safely."""
     try:
@@ -378,21 +405,21 @@ def calculate_sales_metrics(dataframe: pd.DataFrame) -> dict:
         "restocked_return_cost": _money(restocked_return_cost),
         "net_cogs": _money(net_cogs),
         "gross_profit": _money(gross_profit),
-        "quantity_sold": float(quantity_sold),
-        "quantity_returned": float(quantity_returned),
-        "net_quantity_sold": float(net_quantity_sold),
+        "quantity_sold": _safe_float(quantity_sold, "quantity"),
+        "quantity_returned": _safe_float(quantity_returned, "quantity"),
+        "net_quantity_sold": _safe_float(net_quantity_sold, "quantity"),
         "return_rate_percentage": (
-            float(return_rate.quantize(FOUR_DECIMALS, rounding=ROUND_HALF_UP))
+            _safe_float(return_rate, "percentage", FOUR_DECIMALS)
             if return_rate is not None
             else None
         ),
         "discount_rate_percentage": (
-            float(discount_rate.quantize(FOUR_DECIMALS, rounding=ROUND_HALF_UP))
+            _safe_float(discount_rate, "percentage", FOUR_DECIMALS)
             if discount_rate is not None
             else None
         ),
         "profit_margin_percentage": (
-            float(profit_margin.quantize(FOUR_DECIMALS, rounding=ROUND_HALF_UP))
+            _safe_float(profit_margin, "percentage", FOUR_DECIMALS)
             if profit_margin is not None
             else None
         ),
@@ -680,9 +707,7 @@ def calculate_product_profitability(dataframe: pd.DataFrame) -> list[dict]:
 
         if net_revenue > ZERO:
             margin = gross_profit / net_revenue * Decimal("100")
-            margin = float(
-                margin.quantize(FOUR_DECIMALS, rounding=ROUND_HALF_UP)
-            )
+            margin = _safe_float(margin, "percentage", FOUR_DECIMALS)
         else:
             margin = None
 
@@ -692,8 +717,8 @@ def calculate_product_profitability(dataframe: pd.DataFrame) -> list[dict]:
             "currency": "PKR",
             "sales_line_count": product["sales_line_count"],
             "return_line_count": product["return_line_count"],
-            "quantity_sold": float(product["quantity_sold"]),
-            "quantity_returned": float(product["quantity_returned"]),
+            "quantity_sold": _safe_float(product["quantity_sold"], "quantity"),
+            "quantity_returned": _safe_float(product["quantity_returned"], "quantity"),
             "sales_gross": _money(product["sales_gross"]),
             "sales_discount": _money(product["sales_discount"]),
             "sales_revenue": _money(sales_revenue),
@@ -965,9 +990,7 @@ def calculate_category_profitability(dataframe: pd.DataFrame) -> list[dict]:
 
         if net_revenue > ZERO:
             margin = gross_profit / net_revenue * Decimal("100")
-            margin = float(
-                margin.quantize(FOUR_DECIMALS, rounding=ROUND_HALF_UP)
-            )
+            margin = _safe_float(margin, "percentage", FOUR_DECIMALS)
         else:
             margin = None
 
@@ -976,8 +999,8 @@ def calculate_category_profitability(dataframe: pd.DataFrame) -> list[dict]:
             "currency": "PKR",
             "sales_line_count": category["sales_line_count"],
             "return_line_count": category["return_line_count"],
-            "quantity_sold": float(category["quantity_sold"]),
-            "quantity_returned": float(category["quantity_returned"]),
+            "quantity_sold": _safe_float(category["quantity_sold"], "quantity"),
+            "quantity_returned": _safe_float(category["quantity_returned"], "quantity"),
             "sales_gross": _money(category["sales_gross"]),
             "sales_discount": _money(category["sales_discount"]),
             "sales_revenue": _money(sales_revenue),

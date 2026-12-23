@@ -7,7 +7,13 @@ Profitability insights reuse results from the existing financial calculators.
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import (
+    Decimal,
+    DecimalException,
+    InvalidOperation,
+    ROUND_HALF_UP,
+)
+import math
 from typing import Any
 
 import pandas as pd
@@ -62,9 +68,49 @@ def _round_decimal(
     value: Decimal,
     places: Decimal = MONEY_PLACES,
 ) -> Decimal:
-    """Round a Decimal using financial half-up rounding."""
+    """Round a Decimal using financial half-up rounding safely."""
 
-    return value.quantize(places, rounding=ROUND_HALF_UP)
+    try:
+        result = value.quantize(places, rounding=ROUND_HALF_UP)
+    except DecimalException:
+        raise ValueError(
+            "Calculated result exceeds the supported numeric range."
+        ) from None
+
+    if not result.is_finite():
+        raise ValueError(
+            "Calculated result exceeds the supported numeric range."
+        )
+
+    return result
+
+
+def _safe_float(
+    value: Decimal,
+    result_type: str,
+    places: Decimal | None = None,
+) -> float:
+    """Convert a Decimal result into a finite float safely."""
+
+    rounded = (
+        _round_decimal(value, places)
+        if places is not None
+        else value
+    )
+
+    try:
+        result = float(rounded)
+    except (OverflowError, ValueError):
+        raise ValueError(
+            f"Calculated {result_type} exceeds the supported numeric range."
+        ) from None
+
+    if not rounded.is_finite() or not math.isfinite(result):
+        raise ValueError(
+            f"Calculated {result_type} exceeds the supported numeric range."
+        )
+
+    return result
 
 
 def _validate_input(dataframe: pd.DataFrame) -> None:
@@ -187,7 +233,7 @@ def _top_performer(
         key=lambda item: item[1],
     )
 
-    display_value = float(_round_decimal(top_revenue))
+    display_value = _safe_float(top_revenue, "net revenue", MONEY_PLACES)
 
     group_label = group_column.replace("_", " ").lower()
 
@@ -303,7 +349,7 @@ def _profitability_insight(
             selected = record
             selected_profit = profit
 
-    rounded_profit = float(_round_decimal(selected_profit))
+    rounded_profit = _safe_float(selected_profit, "gross profit", MONEY_PLACES)
 
     if entity_type == "product":
         entity_name = str(selected["product_name"])
@@ -367,7 +413,7 @@ def _loss_making_insight(
 
         if gross_profit < ZERO:
             item = {
-                "gross_profit": float(_round_decimal(gross_profit)),
+                "gross_profit": _safe_float(gross_profit, "gross profit", MONEY_PLACES),
                 "currency": record.get("currency", "PKR"),
             }
 
@@ -495,12 +541,19 @@ def analyze_sales_insights(
         ZERO,
     )
 
-    return_rate = (
-        total_returned_quantity / total_sold_quantity * ONE_HUNDRED
-    )
+    try:
+        return_rate = (
+            total_returned_quantity / total_sold_quantity * ONE_HUNDRED
+        )
+    except DecimalException:
+        raise ValueError(
+            "Calculated return rate exceeds the supported numeric range."
+        ) from None
 
-    return_rate_value = float(
-        _round_decimal(return_rate, RATE_PLACES)
+    return_rate_value = _safe_float(
+        return_rate,
+        "return rate",
+        RATE_PLACES,
     )
 
     insights.append({
@@ -511,8 +564,8 @@ def analyze_sales_insights(
         ),
         "value": return_rate_value,
         "evidence": {
-            "total_sold_quantity": float(total_sold_quantity),
-            "total_returned_quantity": float(total_returned_quantity),
+            "total_sold_quantity": _safe_float(total_sold_quantity, "sold quantity"),
+            "total_returned_quantity": _safe_float(total_returned_quantity, "returned quantity"),
             "return_rate_percentage": return_rate_value,
             "calculation": (
                 "Total returned quantity / total sold quantity * 100."
@@ -539,14 +592,21 @@ def analyze_sales_insights(
         sales_gross += quantity * unit_price
         total_discount += discount
 
-    discount_rate = (
-        total_discount / sales_gross * ONE_HUNDRED
-        if sales_gross > ZERO
-        else ZERO
-    )
+    try:
+        discount_rate = (
+            total_discount / sales_gross * ONE_HUNDRED
+            if sales_gross > ZERO
+            else ZERO
+        )
+    except DecimalException:
+        raise ValueError(
+            "Calculated discount rate exceeds the supported numeric range."
+        ) from None
 
-    discount_rate_value = float(
-        _round_decimal(discount_rate, RATE_PLACES)
+    discount_rate_value = _safe_float(
+        discount_rate,
+        "discount rate",
+        RATE_PLACES,
     )
 
     insights.append({
@@ -558,9 +618,11 @@ def analyze_sales_insights(
         ),
         "value": discount_rate_value,
         "evidence": {
-            "gross_sales": float(_round_decimal(sales_gross)),
-            "total_sales_discount": float(
-                _round_decimal(total_discount)
+            "gross_sales": _safe_float(sales_gross, "gross sales", MONEY_PLACES),
+            "total_sales_discount": _safe_float(
+                total_discount,
+                "total sales discount",
+                MONEY_PLACES,
             ),
             "discount_rate_percentage": discount_rate_value,
             "currency": "PKR",
