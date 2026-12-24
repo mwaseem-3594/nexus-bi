@@ -26,6 +26,10 @@ GROWTH_REQUIRED_COLUMNS = {
 CENT = Decimal("0.01")
 ZERO = Decimal("0")
 
+# Daily reporting is limited to the most recent ten calendar years.
+# Monthly reporting and best-month calculations retain full history.
+MAX_DAILY_REPORTING_YEARS = 10
+
 
 def _to_decimal(value, column: str, row_number: int) -> Decimal:
     """Convert a value into a finite Decimal."""
@@ -106,6 +110,29 @@ def _parse_transaction_dates(dataframe: pd.DataFrame) -> list[date]:
     return parsed_dates
 
 
+def _daily_reporting_start(
+    first_date: date,
+    last_date: date,
+) -> date:
+    """Return the first date included in the daily reporting window."""
+
+    cutoff_year = last_date.year - MAX_DAILY_REPORTING_YEARS
+
+    if cutoff_year < 1:
+        cutoff = date.min
+    else:
+        try:
+            cutoff = last_date.replace(year=cutoff_year)
+        except ValueError:
+            # Handle February 29 when the cutoff year is not a leap year.
+            cutoff = last_date.replace(
+                year=cutoff_year,
+                day=28,
+            )
+
+    return max(first_date, cutoff)
+
+
 def calculate_sales_growth(dataframe: pd.DataFrame) -> dict:
     """
     Calculate daily and monthly net revenue and monthly growth.
@@ -122,7 +149,10 @@ def calculate_sales_growth(dataframe: pd.DataFrame) -> dict:
 
     Each return affects the date on which the return was recorded.
 
-    Missing calendar days and months are included with zero revenue.
+    Daily history covers at most the most recent ten calendar years.
+    Monthly history and best-performing-month calculations retain the
+    complete transaction history. Missing calendar days and months
+    are included with zero revenue.
     A growth percentage is None when the previous month's revenue
     is zero or negative because that percentage would be misleading.
 
@@ -243,10 +273,15 @@ def calculate_sales_growth(dataframe: pd.DataFrame) -> dict:
     first_date = min(transaction_dates)
     last_date = max(transaction_dates)
 
+    daily_start = _daily_reporting_start(
+        first_date,
+        last_date,
+    )
+
     daily_points = []
 
     for timestamp in pd.date_range(
-        start=first_date,
+        start=daily_start,
         end=last_date,
         freq="D",
     ):

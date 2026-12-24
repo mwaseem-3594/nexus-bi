@@ -46,6 +46,60 @@ def test_calculates_daily_revenue_for_sales_and_returns():
     ]
 
 
+def test_limits_daily_history_but_preserves_full_monthly_history():
+    dataframe = make_transactions([
+        ("2000-01-10", "Sale", 10, 100, 0),
+        ("2015-12-23", "Sale", 1, 50, 0),
+        ("2015-12-24", "Sale", 1, 100, 0),
+        ("2025-12-24", "Sale", 1, 200, 0),
+    ])
+
+    result = calculate_sales_growth(dataframe)
+
+    daily = result["daily_revenue"]
+    monthly = result["monthly_revenue"]
+
+    # The ten-calendar-year cutoff is inclusive.
+    assert daily[0]["date"] == pd.Timestamp("2015-12-24").date()
+    assert daily[0]["net_revenue"] == 100.00
+    assert daily[-1]["date"] == pd.Timestamp("2025-12-24").date()
+
+    # The older transaction is excluded from daily history,
+    # but retained in monthly history and best-month calculations.
+    assert monthly[0]["month"] == pd.Timestamp("2000-01-01").date()
+    assert monthly[0]["net_revenue"] == 1000.00
+    assert monthly[-1]["month"] == pd.Timestamp("2025-12-01").date()
+    assert len(monthly) == 312
+
+    assert result["best_performing_month"] == {
+        "month": pd.Timestamp("2000-01-01").date(),
+        "net_revenue": 1000.00,
+    }
+
+
+def test_daily_reporting_cutoff_handles_leap_day():
+    dataframe = make_transactions([
+        ("2010-01-01", "Sale", 1, 100, 0),
+        ("2024-02-29", "Sale", 1, 200, 0),
+    ])
+
+    result = calculate_sales_growth(dataframe)
+
+    # February 29 minus ten calendar years becomes February 28.
+    assert result["daily_revenue"][0]["date"] == (
+        pd.Timestamp("2014-02-28").date()
+    )
+
+    assert result["daily_revenue"][-1]["date"] == (
+        pd.Timestamp("2024-02-29").date()
+    )
+
+    # Monthly history still starts with the original transaction.
+    assert result["monthly_revenue"][0]["month"] == (
+        pd.Timestamp("2010-01-01").date()
+    )
+
+
 def test_calculates_monthly_revenue_and_growth():
     dataframe = make_transactions([
         ("2025-01-10", "Sale", 2, 100, 0),
