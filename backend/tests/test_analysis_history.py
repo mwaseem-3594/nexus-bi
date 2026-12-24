@@ -949,3 +949,163 @@ def test_ask_nexus_rejects_whitespace_only_question(client, monkeypatch):
     )
 
     assert response.status_code == 422
+
+
+
+# --------------------------------------------------
+# ASK NEXUS: PROFITABILITY AND BEST-MONTH REGRESSION TESTS
+# --------------------------------------------------
+
+def make_profitability_record(
+    *,
+    product_id="P001",
+    product_name="Tea",
+    gross_profit=100.0,
+):
+    return {
+        "product_id": product_id,
+        "product_name": product_name,
+        "currency": "PKR",
+        "sales_line_count": 1,
+        "return_line_count": 0,
+        "quantity_sold": 2.0,
+        "quantity_returned": 0.0,
+        "sales_gross": 200.0,
+        "sales_discount": 0.0,
+        "sales_revenue": 200.0,
+        "gross_returns": 0.0,
+        "return_discount": 0.0,
+        "net_returns": 0.0,
+        "net_revenue": 200.0,
+        "sales_cogs": 100.0,
+        "restocked_return_cost": 0.0,
+        "net_cogs": 100.0,
+        "gross_profit": gross_profit,
+        "gross_profit_margin_percentage": 50.0,
+    }
+
+
+def test_ask_nexus_returns_product_with_highest_gross_profit():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["product_profitability"] = [
+        make_profitability_record(
+            product_id="P001",
+            product_name="Tea",
+            gross_profit=100.0,
+        ),
+        make_profitability_record(
+            product_id="P002",
+            product_name="Rice",
+            gross_profit=250.0,
+        ),
+    ]
+
+    response = answer_question(
+        "Which product generated the highest gross profit?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "Rice" in response["answer"]
+    assert "PKR 250.00" in response["answer"]
+    assert "product_profitability[P002].gross_profit" in response["evidence"]
+
+
+def test_ask_nexus_returns_category_with_highest_gross_profit():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["category_profitability"] = [
+        {
+            "category": "Beverages",
+            "currency": "PKR",
+            "sales_line_count": 1,
+            "return_line_count": 0,
+            "quantity_sold": 2.0,
+            "quantity_returned": 0.0,
+            "sales_gross": 200.0,
+            "sales_discount": 0.0,
+            "sales_revenue": 200.0,
+            "gross_returns": 0.0,
+            "return_discount": 0.0,
+            "net_returns": 0.0,
+            "net_revenue": 200.0,
+            "sales_cogs": 100.0,
+            "restocked_return_cost": 0.0,
+            "net_cogs": 100.0,
+            "gross_profit": 100.0,
+            "gross_profit_margin_percentage": 50.0,
+        },
+        {
+            "category": "Electronics",
+            "currency": "PKR",
+            "sales_line_count": 1,
+            "return_line_count": 0,
+            "quantity_sold": 1.0,
+            "quantity_returned": 0.0,
+            "sales_gross": 500.0,
+            "sales_discount": 0.0,
+            "sales_revenue": 500.0,
+            "gross_returns": 0.0,
+            "return_discount": 0.0,
+            "net_returns": 0.0,
+            "net_revenue": 500.0,
+            "sales_cogs": 200.0,
+            "restocked_return_cost": 0.0,
+            "net_cogs": 200.0,
+            "gross_profit": 300.0,
+            "gross_profit_margin_percentage": 60.0,
+        },
+    ]
+
+    response = answer_question(
+        "Which category generated the highest gross profit?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "Electronics" in response["answer"]
+    assert "PKR 300.00" in response["answer"]
+    assert "category_profitability[Electronics].gross_profit" in (
+        response["evidence"]
+    )
+
+
+def test_ask_nexus_still_returns_total_gross_profit():
+    from backend.app.services.ask_nexus import answer_question
+
+    response = answer_question(
+        "What was the gross profit?",
+        get_mock_analysis(),
+    )
+
+    assert response["answered"] is True
+    assert "PKR 30.00" in response["answer"]
+    assert "metrics.gross_profit" in response["evidence"]
+
+
+def test_ask_nexus_answers_month_with_highest_revenue():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["sales_growth"] = {
+        "currency": "PKR",
+        "daily_revenue": [],
+        "monthly_revenue": [],
+        "best_performing_month": {
+            "month": "2025-02-01",
+            "net_revenue": 1200.0,
+        },
+    }
+
+    response = answer_question(
+        "Which month had the highest revenue?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "February 2025" in response["answer"]
+    assert "PKR 1,200.00" in response["answer"]
+    assert "sales_growth.best_performing_month" in response["evidence"]

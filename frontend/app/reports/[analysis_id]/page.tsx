@@ -10,12 +10,21 @@ import {
   CheckCircle2,
   FileText,
   Loader2,
+  MessageSquare,
   RefreshCw,
   TrendingUp,
 } from "lucide-react";
 
 import { apiDownload, apiRequest } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth-context";
+
+interface AskNexusResponse {
+  analysis_id: string;
+  question: string;
+  answered: boolean;
+  answer: string;
+  evidence: string[];
+}
 
 interface ExecutiveSummary {
   summary: string;
@@ -209,6 +218,10 @@ function BusinessPerformanceReportContent() {
   const [error, setError] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [askQuestion, setAskQuestion] = useState("");
+  const [askResponse, setAskResponse] = useState<AskNexusResponse | null>(null);
+  const [isAsking, setIsAsking] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
 
   const loadReport = useCallback(async (token: string) => {
     setIsLoading(true);
@@ -710,6 +723,144 @@ function BusinessPerformanceReportContent() {
               ))}
             </div>
           )}
+        </section>
+
+        <section className="mb-10">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-7">
+            <div className="mb-5 flex items-center gap-3">
+              <span className="rounded-xl bg-cyan-400/10 p-2">
+                <MessageSquare className="h-5 w-5 text-cyan-300" />
+              </span>
+              <div>
+                <h2 className="text-xl font-semibold text-slate-100">
+                  Ask Nexus
+                </h2>
+                <p className="mt-1 text-sm text-slate-400">
+                  Ask questions about the metrics and insights in this saved analysis.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const question = askQuestion.trim();
+
+                if (!accessToken || question.length < 2 || isAsking) {
+                  return;
+                }
+
+                setIsAsking(true);
+                setAskError(null);
+                setAskResponse(null);
+
+                try {
+                  const response = await apiRequest<AskNexusResponse>(
+                    `/api/v1/ask-nexus/${encodeURIComponent(analysisId)}/ask`,
+                    {
+                      method: "POST",
+                      accessToken,
+                      body: JSON.stringify({ question }),
+                    }
+                  );
+
+                  setAskResponse(response);
+                } catch (err) {
+                  setAskError(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not get an answer from Ask Nexus."
+                  );
+                } finally {
+                  setIsAsking(false);
+                }
+              }}
+            >
+              <label
+                htmlFor="ask-nexus-question"
+                className="mb-2 block text-sm font-medium text-slate-200"
+              >
+                Your question
+              </label>
+
+              <textarea
+                id="ask-nexus-question"
+                value={askQuestion}
+                onChange={(event) => setAskQuestion(event.target.value)}
+                maxLength={500}
+                minLength={2}
+                required
+                rows={3}
+                placeholder="Example: Which product generated the highest gross profit?"
+                className="w-full resize-y rounded-xl border border-slate-700 bg-slate-950/70 px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/20"
+              />
+
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-500">
+                  {askQuestion.length}/500 characters
+                </p>
+
+                <button
+                  type="submit"
+                  disabled={
+                    !accessToken ||
+                    isAsking ||
+                    askQuestion.trim().length < 2
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isAsking ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Thinking...
+                    </>
+                  ) : (
+                    <>
+                      <MessageSquare className="h-4 w-4" />
+                      Ask Nexus
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {askError && (
+              <div
+                role="alert"
+                className="mt-5 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300"
+              >
+                {askError}
+              </div>
+            )}
+
+            {askResponse && (
+              <div
+                aria-live="polite"
+                className="mt-5 rounded-xl border border-slate-700 bg-slate-950/60 p-4 sm:p-5"
+              >
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-cyan-300">
+                  {askResponse.answered ? "Answer" : "Not supported yet"}
+                </p>
+
+                <p className="whitespace-pre-wrap text-sm leading-7 text-slate-200">
+                  {askResponse.answer}
+                </p>
+
+                {askResponse.evidence.length > 0 && (
+                  <div className="mt-5 border-t border-slate-800 pt-4">
+                    <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                      Supporting evidence
+                    </h3>
+                    <ul className="list-inside list-disc space-y-2 text-sm leading-6 text-slate-300">
+                      {askResponse.evidence.map((item, index) => (
+                        <li key={`${index}-${item}`}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </section>
 
         <section className="mb-10">

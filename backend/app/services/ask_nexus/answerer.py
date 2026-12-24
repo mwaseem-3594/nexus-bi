@@ -258,6 +258,7 @@ def answer_question(question: str, result: dict) -> dict:
         "best month",
         "best performing month",
         "highest revenue month",
+        "month had the highest revenue",
     )):
         growth = analysis.sales_growth
 
@@ -338,11 +339,15 @@ def answer_question(question: str, result: dict) -> dict:
         }
 
     # Gross profit
-    if _contains(normalized, (
-        "gross profit",
-        "profit earned",
-        "total profit",
-    )):
+    if (
+        "product" not in normalized
+        and "categor" not in normalized
+        and _contains(normalized, (
+            "gross profit",
+            "profit earned",
+            "total profit",
+        ))
+    ):
         value = _money(metrics.gross_profit, currency)
 
         if value is None:
