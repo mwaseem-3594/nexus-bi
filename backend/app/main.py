@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from backend.app.api.routes.uploads import router as uploads_router
 from backend.app.api.routes.analysis import router as analysis_router
 from backend.app.api.routes.auth import router as auth_router
+from backend.app.api.routes.ask_nexus import router as ask_nexus_router
 
 # Centralized exception handlers
 from backend.app.core.exception_handlers import (
@@ -140,6 +141,11 @@ app.include_router(
 )
 
 
+app.include_router(
+    ask_nexus_router,
+    prefix="/api/v1/ask-nexus",
+    tags=["Ask Nexus"],
+)
 # --------------------------------------------------
 # AUTHENTICATION ROUTES
 # --------------------------------------------------

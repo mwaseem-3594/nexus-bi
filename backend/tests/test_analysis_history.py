@@ -664,3 +664,288 @@ def test_unauthenticated_user_cannot_access_analysis_history(client):
 
     assert detail_response.status_code == 401
 
+
+
+# --------------------------------------------------
+# ASK NEXUS V1
+# --------------------------------------------------
+
+def create_saved_analysis_for_ask_nexus(
+    client,
+    headers,
+    monkeypatch,
+):
+    response = analyze_temporary_file(
+        client,
+        headers,
+        monkeypatch,
+    )
+
+    assert response.status_code == 200, response.text
+
+    history = client.get(
+        "/api/v1/datasets/analysis-history",
+        headers=headers,
+    )
+
+    assert history.status_code == 200
+
+    return history.json()["data"]["analyses"][0]["analysis_id"]
+
+
+def test_ask_nexus_returns_saved_net_revenue(client, monkeypatch):
+    headers, _ = create_api_user(client)
+
+    analysis_id = create_saved_analysis_for_ask_nexus(
+        client,
+        headers,
+        monkeypatch,
+    )
+
+    response = client.post(
+        f"/api/v1/ask-nexus/{analysis_id}/ask",
+        headers=headers,
+        json={"question": "What was my net revenue?"},
+    )
+
+    assert response.status_code == 200, response.text
+
+    data = response.json()
+
+    assert data["analysis_id"] == analysis_id
+    assert data["answered"] is True
+    assert "PKR 30.00" in data["answer"]
+    assert "metrics.net_revenue" in data["evidence"]
+
+
+def test_ask_nexus_allows_viewer_to_ask_questions(
+    client,
+    monkeypatch,
+):
+    admin_headers, organization_id = create_api_user(client)
+
+    analysis_id = create_saved_analysis_for_ask_nexus(
+        client,
+        admin_headers,
+        monkeypatch,
+    )
+
+    viewer_headers = create_user_for_existing_org(
+        client,
+        organization_id,
+        role="viewer",
+    )
+
+    response = client.post(
+        f"/api/v1/ask-nexus/{analysis_id}/ask",
+        headers=viewer_headers,
+        json={"question": "What was my net revenue?"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["answered"] is True
+
+
+def test_ask_nexus_rejects_unauthenticated_request(
+    client,
+    monkeypatch,
+):
+    headers, _ = create_api_user(client)
+
+    analysis_id = create_saved_analysis_for_ask_nexus(
+        client,
+        headers,
+        monkeypatch,
+    )
+
+    response = client.post(
+        f"/api/v1/ask-nexus/{analysis_id}/ask",
+        json={"question": "What was my net revenue?"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_ask_nexus_enforces_organization_isolation(
+    client,
+    monkeypatch,
+):
+    first_headers, _ = create_api_user(client)
+
+    analysis_id = create_saved_analysis_for_ask_nexus(
+        client,
+        first_headers,
+        monkeypatch,
+    )
+
+    second_headers, _ = create_api_user(client)
+
+    response = client.post(
+        f"/api/v1/ask-nexus/{analysis_id}/ask",
+        headers=second_headers,
+        json={"question": "What was my net revenue?"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_ask_nexus_does_not_invent_unsupported_answers(
+    client,
+    monkeypatch,
+):
+    headers, _ = create_api_user(client)
+
+    analysis_id = create_saved_analysis_for_ask_nexus(
+        client,
+        headers,
+        monkeypatch,
+    )
+
+    response = client.post(
+        f"/api/v1/ask-nexus/{analysis_id}/ask",
+        headers=headers,
+        json={"question": "Will my business double its revenue next year?"},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["answered"] is False
+    assert "cannot answer" in data["answer"].lower()
+    assert data["evidence"] == []
+
+
+def test_ask_nexus_reports_unavailable_product_profitability(
+    client,
+    monkeypatch,
+):
+    headers, _ = create_api_user(client)
+
+    analysis_id = create_saved_analysis_for_ask_nexus(
+        client,
+        headers,
+        monkeypatch,
+    )
+
+    response = client.post(
+        f"/api/v1/ask-nexus/{analysis_id}/ask",
+        headers=headers,
+        json={"question": "Which product was most profitable?"},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["answered"] is False
+    assert "unavailable" in data["answer"].lower()
+
+
+def test_ask_nexus_validates_question_length(client, monkeypatch):
+    headers, _ = create_api_user(client)
+
+    analysis_id = create_saved_analysis_for_ask_nexus(
+        client,
+        headers,
+        monkeypatch,
+    )
+
+    response = client.post(
+        f"/api/v1/ask-nexus/{analysis_id}/ask",
+        headers=headers,
+        json={"question": "A" * 501},
+    )
+
+    assert response.status_code == 422
+
+# --------------------------------------------------
+# ASK NEXUS: QUESTION UNDERSTANDING AND SALES TRENDS
+# --------------------------------------------------
+
+def test_ask_nexus_answers_monthly_sales_trend_from_saved_values():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["sales_growth"] = {
+        "currency": "PKR",
+        "daily_revenue": [],
+        "monthly_revenue": [
+            {
+                "month": "2025-01-01",
+                "net_revenue": 1000.0,
+                "previous_month_revenue": None,
+                "revenue_change": None,
+                "growth_percentage": None,
+            },
+            {
+                "month": "2025-02-01",
+                "net_revenue": 1200.0,
+                "previous_month_revenue": 1000.0,
+                "revenue_change": 200.0,
+                "growth_percentage": 20.0,
+            },
+        ],
+        "best_performing_month": {
+            "month": "2025-02-01",
+            "net_revenue": 1200.0,
+        },
+    }
+
+    response = answer_question(
+        "How did sales change over time?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "January 2025" in response["answer"]
+    assert "February 2025" in response["answer"]
+    assert "PKR 1,200.00" in response["answer"]
+    assert "20.00%" in response["answer"]
+    assert "sales_growth.monthly_revenue.growth_percentage" in (
+        response["evidence"]
+    )
+
+
+def test_ask_nexus_does_not_guess_ambiguous_business_earnings():
+    from backend.app.services.ask_nexus import answer_question
+
+    response = answer_question(
+        "How much money did my business make?",
+        get_mock_analysis(),
+    )
+
+    assert response["answered"] is False
+    assert "net revenue or gross profit" in response["answer"].lower()
+    assert response["evidence"] == []
+
+
+def test_ask_nexus_accepts_common_net_revenue_wording():
+    from backend.app.services.ask_nexus import answer_question
+
+    response = answer_question(
+        "What was my total revenue?",
+        get_mock_analysis(),
+    )
+
+    assert response["answered"] is True
+    assert "PKR 30.00" in response["answer"]
+    assert "metrics.net_revenue" in response["evidence"]
+
+
+def test_ask_nexus_rejects_whitespace_only_question(client, monkeypatch):
+    headers, _ = create_api_user(client)
+
+    analysis_id = create_saved_analysis_for_ask_nexus(
+        client,
+        headers,
+        monkeypatch,
+    )
+
+    response = client.post(
+        f"/api/v1/ask-nexus/{analysis_id}/ask",
+        headers=headers,
+        json={"question": "   "},
+    )
+
+    assert response.status_code == 422
