@@ -1,4 +1,4 @@
-﻿import math
+import math
 
 from backend.app.schemas.analysis import DatasetAnalysisResponse
 
@@ -493,6 +493,10 @@ def answer_question(question: str, result: dict) -> dict:
             "most profitable",
             "highest profit",
             "highest gross profit",
+            "contributed the most to our profitability",
+            "contributed most to our profitability",
+            "contributed the most to profitability",
+            "contributed most to profitability",
             "least profitable",
             "lowest profit",
         ))

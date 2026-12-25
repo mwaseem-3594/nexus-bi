@@ -1314,3 +1314,33 @@ def test_ask_nexus_answers_whether_there_are_loss_making_products():
     assert response["answered"] is True
     assert "1 product has negative gross profit." in response["answer"]
     assert "insights.loss_making_products" in response["evidence"]
+
+def test_ask_nexus_understands_product_profitability_contribution():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["product_profitability"] = [
+        make_profitability_record(
+            product_id="P001",
+            product_name="Tea",
+            gross_profit=100.0,
+        ),
+        make_profitability_record(
+            product_id="P002",
+            product_name="Smartphone",
+            gross_profit=250.0,
+        ),
+    ]
+
+    response = answer_question(
+        "Which product contributed the most to our profitability?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "Smartphone" in response["answer"]
+    assert "PKR 250.00" in response["answer"]
+    assert (
+        "product_profitability[P002].gross_profit"
+        in response["evidence"]
+    )
