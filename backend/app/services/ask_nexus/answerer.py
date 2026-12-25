@@ -180,6 +180,31 @@ def answer_question(question: str, result: dict) -> dict:
         }
 
     # --------------------------------------------------
+    # LOSS-MAKING PRODUCTS
+    # --------------------------------------------------
+
+    if _contains(normalized, (
+        "loss-making product",
+        "loss making product",
+        "products making a loss",
+        "products with losses",
+    )):
+        insight = _find_insight(analysis, "loss_making_products")
+
+        if insight is None:
+            return _unavailable(
+                question,
+                "Loss-making product information is unavailable "
+                "in this saved analysis.",
+            )
+
+        return {
+            "question": question,
+            "answered": True,
+            "answer": insight.message,
+            "evidence": ["insights.loss_making_products"],
+        }
+
     # SALES GROWTH AND MONTHLY TRENDS
     # --------------------------------------------------
 
@@ -530,6 +555,7 @@ def answer_question(question: str, result: dict) -> dict:
             "most profitable",
             "highest profit",
             "highest gross profit",
+            "most profit",
             "least profitable",
             "lowest profit",
         ))

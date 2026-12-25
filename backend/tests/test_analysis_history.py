@@ -1235,3 +1235,82 @@ def test_ask_nexus_returns_region_with_highest_net_revenue():
     assert "PKR 22,027,823.33" in response["answer"]
     assert "insights.top_region" in response["evidence"]
     assert "metrics.net_revenue" not in response["evidence"]
+
+
+# --------------------------------------------------
+# ASK NEXUS: PROFIT WORDING AND LOSS-MAKING PRODUCTS
+# --------------------------------------------------
+
+def test_ask_nexus_answers_category_that_generated_the_most_profit():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["category_profitability"] = [
+        {
+            "category": "Electronics",
+            "currency": "PKR",
+            "sales_line_count": 1,
+            "return_line_count": 0,
+            "quantity_sold": 1.0,
+            "quantity_returned": 0.0,
+            "sales_gross": 500.0,
+            "sales_discount": 0.0,
+            "sales_revenue": 500.0,
+            "gross_returns": 0.0,
+            "return_discount": 0.0,
+            "net_returns": 0.0,
+            "net_revenue": 500.0,
+            "sales_cogs": 200.0,
+            "restocked_return_cost": 0.0,
+            "net_cogs": 200.0,
+            "gross_profit": 300.0,
+            "gross_profit_margin_percentage": 60.0,
+        },
+    ]
+
+    response = answer_question(
+        "Which category generated the most profit?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "Electronics" in response["answer"]
+    assert "PKR 300.00" in response["answer"]
+    assert (
+        "category_profitability[Electronics].gross_profit"
+        in response["evidence"]
+    )
+
+
+def test_ask_nexus_answers_whether_there_are_loss_making_products():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["insights"] = [
+        {
+            "type": "loss_making_products",
+            "title": "Loss-making products",
+            "message": "1 product has negative gross profit.",
+            "value": 1.0,
+            "evidence": {
+                "entities": [
+                    {
+                        "product_id": "P001",
+                        "product_name": "Product A",
+                        "gross_profit": -50.0,
+                        "currency": "PKR",
+                    }
+                ],
+            },
+            "recommendation": "Review the product's costs and pricing.",
+        },
+    ]
+
+    response = answer_question(
+        "Are there any loss-making products?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "1 product has negative gross profit." in response["answer"]
+    assert "insights.loss_making_products" in response["evidence"]
