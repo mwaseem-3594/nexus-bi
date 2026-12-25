@@ -319,13 +319,19 @@ def answer_question(question: str, result: dict) -> dict:
             "data quality information.",
         )
 
-    # Net revenue
-    if _contains(normalized, (
-        "net revenue",
-        "total revenue",
-        "total sales revenue",
-        "sales revenue",
-    )):
+    # Net revenue aggregate. Entity-ranking questions are handled below.
+    if (
+        not any(
+            entity in normalized
+            for entity in ("product", "categor", "region")
+        )
+        and _contains(normalized, (
+            "net revenue",
+            "total revenue",
+            "total sales revenue",
+            "sales revenue",
+        ))
+    ):
         value = _money(metrics.net_revenue, currency)
 
         if value is None:
@@ -342,6 +348,7 @@ def answer_question(question: str, result: dict) -> dict:
     if (
         "product" not in normalized
         and "categor" not in normalized
+        and "margin" not in normalized
         and _contains(normalized, (
             "gross profit",
             "profit earned",
@@ -386,6 +393,8 @@ def answer_question(question: str, result: dict) -> dict:
 
     # Profit margin
     if _contains(normalized, (
+        "gross profit margin",
+        "gross margin",
         "profit margin",
         "margin percentage",
     )):
@@ -583,6 +592,7 @@ def answer_question(question: str, result: dict) -> dict:
             "top product",
             "best selling product",
             "highest revenue product",
+            "highest net revenue",
             "most revenue",
             "which product performed best",
             "which product did best",
@@ -615,6 +625,7 @@ def answer_question(question: str, result: dict) -> dict:
             "top category",
             "best category",
             "highest revenue category",
+            "highest net revenue",
         ))
     )
 
@@ -635,6 +646,36 @@ def answer_question(question: str, result: dict) -> dict:
                 f"Top category by net revenue: {insight.message}"
             ),
             "evidence": ["insights.top_category"],
+        }
+
+    # Region by net revenue
+    region_by_revenue = (
+        "region" in normalized
+        and _contains(normalized, (
+            "top region",
+            "highest revenue region",
+            "highest net revenue",
+            "most revenue",
+        ))
+    )
+
+    if region_by_revenue:
+        insight = _find_insight(analysis, "top_region")
+
+        if insight is None:
+            return _unavailable(
+                question,
+                "Top region by net revenue is unavailable "
+                "in this analysis.",
+            )
+
+        return {
+            "question": question,
+            "answered": True,
+            "answer": (
+                f"Top region by net revenue: {insight.message}"
+            ),
+            "evidence": ["insights.top_region"],
         }
 
     return _unavailable(

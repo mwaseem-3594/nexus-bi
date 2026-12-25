@@ -1109,3 +1109,129 @@ def test_ask_nexus_answers_month_with_highest_revenue():
     assert "February 2025" in response["answer"]
     assert "PKR 1,200.00" in response["answer"]
     assert "sales_growth.best_performing_month" in response["evidence"]
+
+
+# --------------------------------------------------
+# ASK NEXUS: NET REVENUE RANKING AND MARGIN REGRESSIONS
+# --------------------------------------------------
+
+def test_ask_nexus_answers_gross_profit_margin():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["metrics"]["profit_margin_percentage"] = 27.49
+
+    response = answer_question(
+        "What was the gross profit margin?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "27.49%" in response["answer"]
+    assert "metrics.profit_margin_percentage" in response["evidence"]
+    assert "metrics.gross_profit" not in response["evidence"]
+
+
+def test_ask_nexus_returns_product_with_highest_net_revenue():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["insights"] = [
+        {
+            "type": "top_product",
+            "title": "Top product by net revenue",
+            "message": (
+                "Smartphone generated the highest net revenue "
+                "among product name values: PKR 28,836,881.47."
+            ),
+            "value": 28836881.47,
+            "evidence": {
+                "group_column": "Product_Name",
+                "group_value": "Smartphone",
+                "net_revenue": 28836881.47,
+                "currency": "PKR",
+                "ranking_basis": "net_revenue",
+            },
+        }
+    ]
+
+    response = answer_question(
+        "Which product generated the highest net revenue?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "Smartphone" in response["answer"]
+    assert "PKR 28,836,881.47" in response["answer"]
+    assert "insights.top_product" in response["evidence"]
+    assert "metrics.net_revenue" not in response["evidence"]
+
+
+def test_ask_nexus_returns_category_with_highest_net_revenue():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["insights"] = [
+        {
+            "type": "top_category",
+            "title": "Top category by net revenue",
+            "message": (
+                "Electronics generated the highest net revenue "
+                "among category values: PKR 39,995,118.83."
+            ),
+            "value": 39995118.83,
+            "evidence": {
+                "group_column": "Category",
+                "group_value": "Electronics",
+                "net_revenue": 39995118.83,
+                "currency": "PKR",
+                "ranking_basis": "net_revenue",
+            },
+        }
+    ]
+
+    response = answer_question(
+        "Which category generated the highest net revenue?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "Electronics" in response["answer"]
+    assert "PKR 39,995,118.83" in response["answer"]
+    assert "insights.top_category" in response["evidence"]
+    assert "metrics.net_revenue" not in response["evidence"]
+
+
+def test_ask_nexus_returns_region_with_highest_net_revenue():
+    from backend.app.services.ask_nexus import answer_question
+
+    result = get_mock_analysis()
+    result["insights"] = [
+        {
+            "type": "top_region",
+            "title": "Top region by net revenue",
+            "message": (
+                "Karachi generated the highest net revenue "
+                "among region values: PKR 22,027,823.33."
+            ),
+            "value": 22027823.33,
+            "evidence": {
+                "group_column": "Region",
+                "group_value": "Karachi",
+                "net_revenue": 22027823.33,
+                "currency": "PKR",
+                "ranking_basis": "net_revenue",
+            },
+        }
+    ]
+
+    response = answer_question(
+        "Which region generated the highest net revenue?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "Karachi" in response["answer"]
+    assert "PKR 22,027,823.33" in response["answer"]
+    assert "insights.top_region" in response["evidence"]
+    assert "metrics.net_revenue" not in response["evidence"]
