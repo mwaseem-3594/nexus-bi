@@ -1,4 +1,4 @@
-﻿
+
 from uuid import uuid4
 
 import pytest
@@ -1342,5 +1342,40 @@ def test_ask_nexus_understands_product_profitability_contribution():
     assert "PKR 250.00" in response["answer"]
     assert (
         "product_profitability[P002].gross_profit"
+        in response["evidence"]
+    )
+
+
+
+def test_ask_nexus_returns_category_with_lowest_gross_profit():
+    from backend.app.services.ask_nexus import answer_question
+
+    def make_category_record(category, gross_profit):
+        record = make_profitability_record(
+            product_name=category,
+            gross_profit=gross_profit,
+        )
+        record.pop("product_id")
+        record.pop("product_name")
+        record["category"] = category
+        return record
+
+    result = get_mock_analysis()
+    result["category_profitability"] = [
+        make_category_record("Electronics", 300.0),
+        make_category_record("Beverages", 75.0),
+        make_category_record("Home Appliances", 180.0),
+    ]
+
+    response = answer_question(
+        "Which category is least profitable?",
+        result,
+    )
+
+    assert response["answered"] is True
+    assert "Beverages" in response["answer"]
+    assert "PKR 75.00" in response["answer"]
+    assert (
+        "category_profitability[Beverages].gross_profit"
         in response["evidence"]
     )
