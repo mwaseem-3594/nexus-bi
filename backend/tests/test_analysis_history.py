@@ -1379,3 +1379,46 @@ def test_ask_nexus_returns_category_with_lowest_gross_profit():
         "category_profitability[Beverages].gross_profit"
         in response["evidence"]
     )
+
+
+# --------------------------------------------------
+# ASK NEXUS: ORDER COUNT VS ORDER VALUE
+# --------------------------------------------------
+
+def test_ask_nexus_rejects_total_order_value_as_order_count():
+    from backend.app.services.ask_nexus import answer_question
+
+    response = answer_question(
+        "What was the total order value?",
+        get_mock_analysis(),
+    )
+
+    assert response["answered"] is False
+    assert "Total orders:" not in response["answer"]
+    assert response["evidence"] == []
+
+
+def test_ask_nexus_rejects_total_order_amount_as_order_count():
+    from backend.app.services.ask_nexus import answer_question
+
+    response = answer_question(
+        "What was the total order amount?",
+        get_mock_analysis(),
+    )
+
+    assert response["answered"] is False
+    assert "Total orders:" not in response["answer"]
+    assert response["evidence"] == []
+
+
+def test_ask_nexus_still_answers_total_order_count():
+    from backend.app.services.ask_nexus import answer_question
+
+    response = answer_question(
+        "What was the total number of orders?",
+        get_mock_analysis(),
+    )
+
+    assert response["answered"] is True
+    assert "Total orders: 2" in response["answer"]
+    assert "metrics.total_orders" in response["evidence"]

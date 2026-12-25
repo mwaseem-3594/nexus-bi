@@ -473,8 +473,10 @@ def answer_question(question: str, result: dict) -> dict:
     if "order" in normalized and _contains(normalized, (
         "how many",
         "number of",
-        "total",
-        "count",
+        "order count",
+        "count of orders",
+        "orders count",
+        "total orders",
     )):
         return {
             "question": question,
