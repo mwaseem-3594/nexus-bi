@@ -281,6 +281,21 @@ function formatDate(value: string | null | undefined): string {
   }).format(date);
 }
 
+function formatMonth(value: string | null | undefined): string {
+  if (!value) return "?";
+
+  const match = /^(\d{4})-(\d{2})/.exec(value);
+  if (!match) return value;
+
+  const date = new Date(`${match[1]}-${match[2]}-01T12:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+
+  return new Intl.DateTimeFormat("en-PK", {
+    month: "long",
+    year: "numeric",
+  }).format(date);
+}
+
 function isNumericStatistics(
   value: NumericStatistics | DatetimeStatistics | null
 ): value is NumericStatistics {
@@ -933,7 +948,7 @@ function DatasetAnalysisContent() {
                       </span>
                     </div>
                     <p className="mt-2 text-lg font-semibold text-white">
-                      {formatDate(
+                      {formatMonth(
                         result.sales_growth.best_performing_month.month
                       )}
                     </p>
@@ -945,6 +960,36 @@ function DatasetAnalysisContent() {
                     </p>
                   </div>
                 )}
+
+                <h3 className="mb-3 font-medium text-slate-200">
+                  Daily Revenue (Latest 14 Days)
+                </h3>
+
+                <div className="mb-7 overflow-x-auto">
+                  <table className="w-full min-w-[400px] text-left text-sm">
+                    <thead className="text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-3 py-3">Date</th>
+                        <th className="px-3 py-3">Net Revenue</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800">
+                      {result.sales_growth.daily_revenue.slice(-14).map((item) => (
+                        <tr key={item.date}>
+                          <td className="px-3 py-3 text-slate-300">
+                            {formatDate(item.date)}
+                          </td>
+                          <td className="px-3 py-3 text-slate-200">
+                            {formatMoney(
+                              item.net_revenue,
+                              result.sales_growth!.currency
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
 
                 <h3 className="mb-3 font-medium text-slate-200">
                   Monthly Revenue
@@ -965,7 +1010,7 @@ function DatasetAnalysisContent() {
                       {result.sales_growth.monthly_revenue.map((item) => (
                         <tr key={item.month}>
                           <td className="px-3 py-3 text-slate-300">
-                            {formatDate(item.month)}
+                            {formatMonth(item.month)}
                           </td>
                           <td className="px-3 py-3 text-slate-200">
                             {formatMoney(

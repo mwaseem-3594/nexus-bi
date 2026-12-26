@@ -1,4 +1,4 @@
-
+﻿﻿
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -24,6 +24,7 @@ import {
   RefreshCw,
   CalendarDays,
   Activity,
+  LogOut,
 } from "lucide-react";
 
 import type { LucideIcon } from "lucide-react";
@@ -39,6 +40,7 @@ import {
 } from "recharts";
 
 import { apiRequest } from "../lib/api";
+import { getCsrfToken, logout } from "../lib/auth";
 
 // --------------------------------------------------
 // TYPES
@@ -326,10 +328,14 @@ function Sidebar({
   mobileOpen,
   onClose,
   onNavigate,
+  onLogout,
+  isLoggingOut,
 }: {
   mobileOpen: boolean;
   onClose: () => void;
   onNavigate: (path: string) => void;
+  onLogout: () => void;
+  isLoggingOut: boolean;
 }) {
   const pathname = usePathname();
 
@@ -488,6 +494,16 @@ function Sidebar({
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            disabled={isLoggingOut}
+            className="mt-3 flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-3 text-sm font-medium text-slate-400 transition hover:border-red-500/20 hover:bg-red-500/10 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <LogOut size={17} />
+            <span>{isLoggingOut ? "Signing out..." : "Sign out"}</span>
+          </button>
         </div>
       </aside>
     </>
@@ -792,6 +808,8 @@ export default function Home() {
   const { accessToken, isLoading } = useAuth();
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   const [period, setPeriod] = useState<string>("Last 12 months");
 
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -802,6 +820,23 @@ export default function Home() {
   const [dashboardError, setDashboardError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
 
+  async function handleLogout() {
+    setIsLoggingOut(true);
+    setLogoutError("");
+
+    try {
+      await logout(getCsrfToken());
+      router.replace("/login");
+    } catch (error) {
+      setLogoutError(
+        error instanceof Error
+          ? error.message
+          : "Unable to sign out. Please try again."
+      );
+    } finally {
+      setIsLoggingOut(false);
+    }
+  }
   // ------------------------------------------------
   // AUTHENTICATION
   // ------------------------------------------------
@@ -1029,9 +1064,20 @@ export default function Home() {
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
         onNavigate={(path) => router.push(path)}
+        onLogout={handleLogout}
+        isLoggingOut={isLoggingOut}
       />
 
       <main className="min-w-0 flex-1">
+        {logoutError && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300 sm:mx-8"
+          >
+            {logoutError}
+          </div>
+        )}
+
         {/* HEADER */}
 
         <header className="sticky top-0 z-30 flex h-[76px] items-center justify-between border-b border-slate-800/80 bg-[#0B1422]/95 px-4 backdrop-blur-xl sm:px-8">

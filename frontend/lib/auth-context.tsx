@@ -1,4 +1,5 @@
-﻿"use client";
+﻿
+"use client";
 
 import {
   createContext,
@@ -8,7 +9,11 @@ import {
   type ReactNode,
 } from "react";
 
-import { refreshAccessToken } from "./auth";
+import {
+  refreshSessionAccessToken,
+  setSessionAccessToken,
+  subscribeToAccessToken,
+} from "./session";
 
 interface AuthContextType {
   accessToken: string | null;
@@ -16,26 +21,33 @@ interface AuthContextType {
   isLoading: boolean;
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+const AuthContext =
+  createContext<AuthContextType | undefined>(undefined);
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [accessToken, setAccessToken] = useState<string | null>(null);
+export function AuthProvider({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const [accessToken, updateAccessToken] =
+    useState<string | null>(null);
+
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     let isMounted = true;
 
+    const unsubscribe = subscribeToAccessToken((token) => {
+      if (isMounted) {
+        updateAccessToken(token);
+      }
+    });
+
     async function restoreSession() {
       try {
-        const response = await refreshAccessToken();
-
-        if (isMounted) {
-          setAccessToken(response.data.access_token);
-        }
+        await refreshSessionAccessToken();
       } catch {
-        if (isMounted) {
-          setAccessToken(null);
-        }
+        // The session manager handles failures without clearing newer sessions.
       } finally {
         if (isMounted) {
           setIsLoading(false);
@@ -47,12 +59,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       isMounted = false;
+      unsubscribe();
     };
   }, []);
 
+  function setAccessToken(token: string | null) {
+    setSessionAccessToken(token);
+  }
+
   return (
     <AuthContext.Provider
-      value={{ accessToken, setAccessToken, isLoading }}
+      value={{
+        accessToken,
+        setAccessToken,
+        isLoading,
+      }}
     >
       {children}
     </AuthContext.Provider>
@@ -63,7 +84,9 @@ export function useAuth() {
   const context = useContext(AuthContext);
 
   if (!context) {
-    throw new Error("useAuth must be used inside AuthProvider");
+    throw new Error(
+      "useAuth must be used inside AuthProvider"
+    );
   }
 
   return context;

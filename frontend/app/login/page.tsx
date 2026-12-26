@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -9,7 +9,7 @@ import { useAuth } from "../../lib/auth-context";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { setAccessToken } = useAuth();
+  const { isLoading: isSessionLoading } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -19,13 +19,17 @@ export default function LoginPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (isSessionLoading) {
+      return;
+    }
+
     setError("");
     setLoading(true);
 
     try {
-      const response = await login({ email, password });
+      await login({ email, password });
 
-      setAccessToken(response.data.access_token);
       router.push("/");
     } catch (err) {
       setError(
@@ -128,10 +132,10 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || isSessionLoading}
             className="w-full rounded-lg bg-blue-600 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {loading ? "Signing in..." : "Sign in"}
+            {isSessionLoading ? "Checking session..." : loading ? "Signing in..." : "Sign in"}
           </button>
         </form>
 

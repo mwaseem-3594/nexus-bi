@@ -1,4 +1,6 @@
-﻿import { apiRequest } from "./api";
+﻿
+import { apiRequest } from "./api";
+import { getCsrfToken, setSessionAccessToken } from "./session";
 
 export interface LoginResponse {
   data: {
@@ -13,62 +15,37 @@ export interface LoginCredentials {
   password: string;
 }
 
-let refreshPromise: Promise<LoginResponse> | null = null;
+export { getCsrfToken };
 
 export async function login(
   credentials: LoginCredentials
 ): Promise<LoginResponse> {
-  return apiRequest<LoginResponse>("/api/v1/auth/login", {
-    method: "POST",
-    body: JSON.stringify(credentials),
-  });
-}
-
-export function getCsrfToken(): string {
-  if (typeof document === "undefined") {
-    return "";
-  }
-
-  const cookie = document.cookie
-    .split("; ")
-    .find((item) => item.startsWith("nexus_bi_csrf="));
-
-  return cookie
-    ? decodeURIComponent(cookie.substring("nexus_bi_csrf=".length))
-    : "";
-}
-
-export function refreshAccessToken(): Promise<LoginResponse> {
-  if (!refreshPromise) {
-    const csrfToken = getCsrfToken();
-
-    if (!csrfToken) {
-      return Promise.reject(
-        new Error("No CSRF cookie found. Please log in again.")
-      );
+  const response = await apiRequest<LoginResponse>(
+    "/api/v1/auth/login",
+    {
+      method: "POST",
+      body: JSON.stringify(credentials),
     }
+  );
 
-    refreshPromise = apiRequest<LoginResponse>(
-      "/api/v1/auth/refresh",
-      {
-        method: "POST",
-        headers: {
-          "X-CSRF-Token": csrfToken,
-        },
-      }
-    ).finally(() => {
-      refreshPromise = null;
-    });
-  }
+  setSessionAccessToken(response.data.access_token);
 
-  return refreshPromise;
+  return response;
 }
 
-export async function logout(csrfToken: string): Promise<void> {
+export async function logout(
+  csrfToken: string
+): Promise<void> {
+  if (!csrfToken) {
+    throw new Error("CSRF token is missing. Cannot safely log out.");
+  }
+
   await apiRequest("/api/v1/auth/logout", {
     method: "POST",
     headers: {
       "X-CSRF-Token": csrfToken,
     },
   });
+
+  setSessionAccessToken(null);
 }

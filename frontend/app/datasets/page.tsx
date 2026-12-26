@@ -27,7 +27,7 @@ import { apiRequest } from "../../lib/api";
 import { useAuth } from "../../lib/auth-context";
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024;
-const DATASETS_ENDPOINT = "/api/v1/datasets?page=1&page_size=20";
+const DATASETS_PAGE_SIZE = 20;
 
 interface ApiResponse<T> {
   status: string;
@@ -95,6 +95,8 @@ export default function DatasetsPage() {
 
   const [datasets, setDatasets] = useState<DatasetItem[]>([]);
   const [totalDatasets, setTotalDatasets] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
   const [isLoadingDatasets, setIsLoadingDatasets] = useState(true);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -103,17 +105,22 @@ export default function DatasetsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadDatasets = useCallback(async (token: string) => {
+  const loadDatasets = useCallback(async (
+    token: string,
+    requestedPage: number = 1
+  ) => {
     setIsLoadingDatasets(true);
 
     try {
       const response = await apiRequest<ApiResponse<DatasetListData>>(
-        DATASETS_ENDPOINT,
+        `/api/v1/datasets?page=${requestedPage}&page_size=${DATASETS_PAGE_SIZE}`,
         { accessToken: token }
       );
 
       setDatasets(response.data.datasets ?? []);
       setTotalDatasets(response.data.total_datasets ?? 0);
+      setPage(response.data.page);
+      setTotalPages(response.data.total_pages);
       setError(null);
     } catch (err) {
       setError(
@@ -135,13 +142,13 @@ export default function DatasetsPage() {
     // Start the request after the effect has finished running.
     // This avoids synchronously updating React state inside the effect.
     const timeoutId = window.setTimeout(() => {
-      void loadDatasets(accessToken);
+      void loadDatasets(accessToken, page);
     }, 0);
 
     return () => {
       window.clearTimeout(timeoutId);
     };
-  }, [accessToken, isAuthLoading, loadDatasets, router]);
+  }, [accessToken, isAuthLoading, loadDatasets, page, router]);
 
   function validateFile(file: File): boolean {
     const extension = file.name.split(".").pop()?.toLowerCase();
@@ -212,7 +219,11 @@ export default function DatasetsPage() {
           `${response.data.column_count} columns detected.`
       );
       setSelectedFile(null);
-      await loadDatasets(accessToken);
+      if (page === 1) {
+        await loadDatasets(accessToken, 1);
+      } else {
+        setPage(1);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "File upload failed.");
     } finally {
@@ -242,7 +253,14 @@ export default function DatasetsPage() {
       );
 
       setNotice(`${dataset.filename} was deleted.`);
-      await loadDatasets(accessToken);
+      const targetPage = datasets.length === 1 && page > 1
+        ? page - 1
+        : page;
+      if (targetPage === page) {
+        await loadDatasets(accessToken, targetPage);
+      } else {
+        setPage(targetPage);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete dataset.");
     } finally {
@@ -253,7 +271,7 @@ export default function DatasetsPage() {
   function handleRefresh() {
     if (!accessToken) return;
     setError(null);
-    void loadDatasets(accessToken);
+    void loadDatasets(accessToken, page);
   }
 
   if (isAuthLoading || !accessToken) {
@@ -543,9 +561,47 @@ export default function DatasetsPage() {
             </div>
           )}
 
-          <div className="border-t border-slate-800 px-5 py-3 text-xs text-slate-500 sm:px-7">
-            Showing up to 20 datasets on this page. Upload and delete
-            permissions are checked by the backend.
+          <div className="flex flex-col gap-3 border-t border-slate-800 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+            <p className="text-xs text-slate-400">
+              {totalDatasets === 0 ? (
+                "No datasets to display"
+              ) : (
+                `Showing ${(page - 1) * DATASETS_PAGE_SIZE + 1}-${Math.min(
+                  page * DATASETS_PAGE_SIZE,
+                  totalDatasets
+                )} of ${totalDatasets} datasets`
+              )}
+            </p>
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between gap-3 sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  disabled={page <= 1 || isLoadingDatasets}
+                  className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Previous
+                </button>
+
+                <span className="whitespace-nowrap text-sm tabular-nums text-slate-400">
+                  Page {page} of {totalPages}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                  disabled={page >= totalPages || isLoadingDatasets}
+                  className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-500">
+              Upload and delete permissions are checked by the backend.
+            </p>
           </div>
         </section>
       </div>
