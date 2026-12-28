@@ -1,11 +1,9 @@
-﻿﻿
+import { API_BASE_URL } from "./config";
+
 import {
   getAccessToken,
   refreshSessionAccessToken,
 } from "./session";
-
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 type ApiOptions = RequestInit & {
   accessToken?: string;

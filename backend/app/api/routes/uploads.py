@@ -306,11 +306,12 @@ def delete_dataset(
             stored_path.unlink()
             file_deleted = True
 
-    except OSError:
-        logger.exception(
-            "Dataset record %s was deleted, but its file remains at %s.",
+    except OSError as error:
+        logger.error(
+            "Dataset record %s was deleted, but its stored file remains "
+            "(error type: %s).",
             dataset_id,
-            stored_path,
+            type(error).__name__,
         )
 
     return {

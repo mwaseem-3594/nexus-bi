@@ -1,6 +1,9 @@
-﻿
+
+import ipaddress
 import os
+import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from sqlalchemy.engine import make_url
@@ -19,6 +22,150 @@ ENVIRONMENT = os.getenv(
     "development",
 ).strip().lower()
 
+# --------------------------------------------------
+# LOGGING CONFIGURATION
+# --------------------------------------------------
+
+LOG_LEVEL = os.getenv(
+    "NEXUS_BI_LOG_LEVEL",
+    "INFO",
+).strip().upper()
+
+SUPPORTED_LOG_LEVELS = {
+    "DEBUG",
+    "INFO",
+    "WARNING",
+    "ERROR",
+    "CRITICAL",
+}
+
+
+
+
+# --------------------------------------------------
+# CORS CONFIGURATION
+# --------------------------------------------------
+
+_CORS_ORIGINS_SETTING = os.getenv("NEXUS_BI_CORS_ORIGINS")
+
+_CORS_ORIGINS_CONFIGURED = bool(
+    _CORS_ORIGINS_SETTING and _CORS_ORIGINS_SETTING.strip()
+)
+
+
+def _parse_cors_origins(value: str | None) -> list[str]:
+    """Parse and validate a comma-separated list of exact origins."""
+
+    if value is None:
+        return ["http://localhost:3000"]
+
+    if not value.strip():
+        return []
+
+    origins = []
+
+    for item in value.split(","):
+        origin = item.strip()
+
+        if (
+            not origin
+            or origin == "*"
+            or any(character.isspace() for character in origin)
+            or any(ord(character) < 32 or ord(character) == 127 for character in origin)
+            or "?" in origin
+            or "#" in origin
+        ):
+            raise ValueError(
+                "NEXUS_BI_CORS_ORIGINS must contain exact, valid origins."
+            )
+
+        try:
+            parsed = urlsplit(origin)
+            hostname = parsed.hostname
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError(
+                "NEXUS_BI_CORS_ORIGINS contains an invalid origin."
+            ) from exc
+
+        if (
+            parsed.scheme.lower() not in {"http", "https"}
+            or not parsed.netloc
+            or not hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+        ):
+            raise ValueError(
+                "NEXUS_BI_CORS_ORIGINS must contain valid origins "
+                "without paths, credentials, queries, or fragments."
+            )
+
+        try:
+            address = ipaddress.ip_address(hostname)
+            normalized_hostname = str(address)
+        except ValueError:
+            if ":" in hostname or re.fullmatch(r"[0-9.]+", hostname):
+                raise ValueError(
+                    "NEXUS_BI_CORS_ORIGINS contains an invalid IP address."
+                )
+
+            try:
+                ascii_hostname = hostname.encode("idna").decode("ascii").lower()
+            except UnicodeError as exc:
+                raise ValueError(
+                    "NEXUS_BI_CORS_ORIGINS contains an invalid hostname."
+                ) from exc
+
+            has_trailing_dot = ascii_hostname.endswith(".")
+            hostname_to_validate = (
+                ascii_hostname[:-1] if has_trailing_dot else ascii_hostname
+            )
+
+            if (
+                not hostname_to_validate
+                or len(hostname_to_validate) > 253
+                or any(
+                    not label
+                    or len(label) > 63
+                    or re.fullmatch(
+                        r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?",
+                        label,
+                    ) is None
+                    for label in hostname_to_validate.split(".")
+                )
+            ):
+                raise ValueError(
+                    "NEXUS_BI_CORS_ORIGINS contains an invalid hostname."
+                )
+
+            normalized_hostname = ascii_hostname
+
+        scheme = parsed.scheme.lower()
+
+        # IPv6 addresses must remain enclosed in brackets in an origin.
+        if ":" in normalized_hostname:
+            normalized_hostname = f"[{normalized_hostname}]"
+
+        default_port = 80 if scheme == "http" else 443
+
+        if port is not None and port != default_port:
+            normalized_hostname = f"{normalized_hostname}:{port}"
+
+        if parsed.netloc.endswith(":"):
+            raise ValueError(
+                "NEXUS_BI_CORS_ORIGINS contains an invalid origin."
+            )
+
+        normalized_origin = f"{scheme}://{normalized_hostname}"
+
+        if normalized_origin not in origins:
+            origins.append(normalized_origin)
+
+    return origins
+
+
+CORS_ORIGINS = _parse_cors_origins(_CORS_ORIGINS_SETTING)
 
 # --------------------------------------------------
 # ORGANIZATION DEFAULTS
@@ -149,6 +296,12 @@ def validate_application_configuration() -> None:
             "'development', 'testing', or 'production'."
         )
 
+    if LOG_LEVEL not in SUPPORTED_LOG_LEVELS:
+        raise ValueError(
+            "NEXUS_BI_LOG_LEVEL must be one of: "
+            "DEBUG, INFO, WARNING, ERROR, CRITICAL."
+        )
+
     # Use the existing JWT validation logic.
     # Import locally to avoid a circular import:
     # tokens.py already imports configuration values.
@@ -172,4 +325,19 @@ def validate_application_configuration() -> None:
             raise ValueError(
                 "Production requires "
                 "NEXUS_BI_COOKIE_SECURE=true."
+            )
+
+        if not _CORS_ORIGINS_CONFIGURED or not CORS_ORIGINS:
+            raise ValueError(
+                "Production requires an explicit "
+                "NEXUS_BI_CORS_ORIGINS allowlist."
+            )
+
+        if any(
+            not origin.startswith("https://")
+            for origin in CORS_ORIGINS
+        ):
+            raise ValueError(
+                "Production requires HTTPS origins in "
+                "NEXUS_BI_CORS_ORIGINS."
             )

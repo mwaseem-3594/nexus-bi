@@ -1,7 +1,8 @@
-﻿
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+
+from fastapi.responses import JSONResponse
 from backend.app.api.routes.reports import router as reports_router
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -21,6 +22,7 @@ from backend.app.core.exception_handlers import (
 )
 
 from backend.app.core.config import (
+    CORS_ORIGINS,
     ENVIRONMENT,
     validate_application_configuration,
 )
@@ -30,6 +32,9 @@ from backend.app.core.database import (
     verify_database_connection,
 )
 
+from backend.app.core.request_limits import UploadRequestSizeLimitMiddleware
+from backend.app.core.config import LOG_LEVEL
+from backend.app.core.logging_config import configure_logging
 
 # --------------------------------------------------
 # APPLICATION LIFESPAN
@@ -43,6 +48,9 @@ async def lifespan(app: FastAPI):
     """
 
     try:
+        # Initialize application logging.
+        configure_logging(LOG_LEVEL)
+
         # Validate application configuration.
         validate_application_configuration()
 
@@ -115,6 +123,31 @@ def health_check():
 
 
 # --------------------------------------------------
+# READINESS CHECK
+# --------------------------------------------------
+
+@app.get("/ready")
+def readiness_check():
+    """Verify that the application can reach its database."""
+
+    try:
+        verify_database_connection()
+    except RuntimeError:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "service": "Nexus BI Backend",
+            },
+        )
+
+    return {
+        "status": "ready",
+        "service": "Nexus BI Backend",
+    }
+
+
+# --------------------------------------------------
 # ANALYSIS ROUTES
 # Register before dynamic dataset routes.
 # --------------------------------------------------
@@ -156,14 +189,20 @@ app.include_router(
     tags=["Authentication"],
 )
 # --------------------------------------------------
+# UPLOAD REQUEST SIZE PROTECTION
+# --------------------------------------------------
+
+app.add_middleware(
+    UploadRequestSizeLimitMiddleware,
+)
+
+# --------------------------------------------------
 # CORS CONFIGURATION
 # --------------------------------------------------
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-    ],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=[
         "GET",

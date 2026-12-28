@@ -73,9 +73,9 @@ async def unexpected_exception_handler(
 ):
     """Handle unexpected server errors safely."""
 
-    logger.exception(
+    logger.error(
         "Unexpected API error occurred.",
-        exc_info=exc,
+        exc_info=(type(exc), exc, exc.__traceback__),
     )
 
     return create_error_response(

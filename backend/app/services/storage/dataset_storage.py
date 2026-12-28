@@ -92,11 +92,13 @@ async def store_dataset(
 
     file_size = 0
     committed = False
+    file_created = False
 
     try:
         # Save the uploaded file in chunks.
         # Exclusive creation prevents accidental overwriting.
         with destination.open("xb") as output_file:
+            file_created = True
 
             while True:
                 chunk = await file.read(UPLOAD_CHUNK_SIZE)
@@ -166,15 +168,17 @@ async def store_dataset(
                     "Database rollback failed during dataset upload."
                 )
 
-            # Remove the physical file after a failed upload.
-            try:
-                destination.unlink(missing_ok=True)
+            # Remove only a file created by this upload.
+            if file_created:
+                try:
+                    destination.unlink(missing_ok=True)
 
-            except OSError:
-                logger.exception(
-                    "Could not remove failed dataset upload: %s",
-                    destination,
-                )
+                except OSError as error:
+                    logger.error(
+                        "Could not remove failed dataset upload "
+                        "(error type: %s).",
+                        type(error).__name__,
+                    )
 
         # Preserve the original exception.
         raise
