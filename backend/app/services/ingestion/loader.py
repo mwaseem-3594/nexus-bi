@@ -280,7 +280,8 @@ def load_dataset(
         KeyError,
     ) as error:
         raise DataIngestionError(
-            f"Unable to read the file: {error}"
+            "Unable to read the uploaded file. "
+            "Please check the file and try again."
         ) from error
 
     if dataframe.empty:

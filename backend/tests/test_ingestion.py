@@ -350,5 +350,40 @@ def test_xlsx_rejects_corrupt_archive(tmp_path):
     file_path = tmp_path / "corrupt.xlsx"
     file_path.write_bytes(b"This is not a valid Excel archive.")
 
-    with pytest.raises(DataIngestionError, match="Unable to read the file"):
+    with pytest.raises(DataIngestionError, match="Unable to read the uploaded file"):
         load_dataset(file_path)
+
+
+def test_unexpected_file_read_error_does_not_expose_internal_path(
+    tmp_path,
+    monkeypatch,
+):
+    from backend.app.services.ingestion import loader as ingestion_loader
+
+    dataset = tmp_path / "sensitive_dataset.csv"
+    dataset.write_text(
+        "Order_ID,Amount\n1,100\n",
+        encoding="utf-8",
+    )
+
+    sensitive_path = r"D:\Internal\NexusBI\private\database"
+
+    def raise_os_error(*args, **kwargs):
+        raise OSError(f"Access denied: {sensitive_path}")
+
+    monkeypatch.setattr(
+        ingestion_loader.pd,
+        "read_csv",
+        raise_os_error,
+    )
+
+    with pytest.raises(ingestion_loader.DataIngestionError) as exc_info:
+        ingestion_loader.load_dataset(dataset)
+
+    assert str(exc_info.value) == (
+        "Unable to read the uploaded file. "
+        "Please check the file and try again."
+    )
+    assert sensitive_path not in str(exc_info.value)
+    assert isinstance(exc_info.value.__cause__, OSError)
+    assert sensitive_path in str(exc_info.value.__cause__)

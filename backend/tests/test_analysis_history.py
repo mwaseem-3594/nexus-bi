@@ -1422,3 +1422,74 @@ def test_ask_nexus_still_answers_total_order_count():
     assert response["answered"] is True
     assert "Total orders: 2" in response["answer"]
     assert "metrics.total_orders" in response["evidence"]
+
+
+# --------------------------------------------------
+# REPORT AVAILABILITY: MISSING DATA QUALITY
+# --------------------------------------------------
+
+def test_analysis_history_marks_missing_data_quality_report_unavailable(
+    client,
+    monkeypatch,
+):
+    """History list and detail must agree with report availability."""
+
+    headers, _ = create_api_user(client)
+
+    analysis_id = create_saved_analysis_for_ask_nexus(
+        client,
+        headers,
+        monkeypatch,
+    )
+
+    session_factory = client.app.state.test_session_local
+
+    with session_factory() as db:
+        analysis = (
+            db.query(AnalysisRun)
+            .filter(AnalysisRun.analysis_id == analysis_id)
+            .first()
+        )
+
+        assert analysis is not None
+
+        updated_result = dict(analysis.result)
+        updated_result["data_quality"] = None
+
+        analysis.result = updated_result
+        db.commit()
+
+    expected_reason = (
+        "Saved analysis is missing its data quality report. "
+        "Please run the analysis again."
+    )
+
+    history_response = client.get(
+        "/api/v1/datasets/analysis-history",
+        headers=headers,
+    )
+
+    assert history_response.status_code == 200, history_response.text
+
+    history_items = history_response.json()["data"]["analyses"]
+
+    history_item = next(
+        item
+        for item in history_items
+        if item["analysis_id"] == analysis_id
+    )
+
+    assert history_item["report_available"] is False
+    assert history_item["report_unavailable_reason"] == expected_reason
+
+    detail_response = client.get(
+        f"/api/v1/datasets/analysis-history/{analysis_id}",
+        headers=headers,
+    )
+
+    assert detail_response.status_code == 200, detail_response.text
+
+    detail_item = detail_response.json()["data"]["analysis"]
+
+    assert detail_item["report_available"] is False
+    assert detail_item["report_unavailable_reason"] == expected_reason

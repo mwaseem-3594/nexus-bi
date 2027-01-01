@@ -1,4 +1,4 @@
-﻿﻿
+﻿
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -756,11 +756,11 @@ function ProfitabilityTable({
                 </th>
 
                 <th className="pb-3 text-right font-medium">
-                  Revenue
+                  Net Revenue
                 </th>
 
                 <th className="pb-3 text-right font-medium">
-                  Profit
+                  Gross Profit
                 </th>
               </tr>
             </thead>
@@ -984,6 +984,37 @@ export default function Home() {
   const growth = result?.sales_growth ?? null;
 
   const currency = metrics?.currency || CURRENCY_FALLBACK;
+
+  // ------------------------------------------------
+  // MONTH-OVER-MONTH REVENUE COMPARISON
+  // ------------------------------------------------
+
+  const revenueComparison = useMemo(() => {
+    const monthly = [...(growth?.monthly_revenue ?? [])]
+      .filter(
+        (item) =>
+          typeof item.month === "string" &&
+          Number.isFinite(item.net_revenue)
+      )
+      .sort((a, b) => a.month.localeCompare(b.month));
+
+    if (monthly.length === 0) {
+      return null;
+    }
+
+    const latest = monthly[monthly.length - 1];
+    const previous =
+      monthly.length > 1 ? monthly[monthly.length - 2] : null;
+
+    return {
+      currentMonth: latest.month,
+      previousMonth: previous?.month ?? null,
+      currentRevenue: latest.net_revenue,
+      previousRevenue: latest.previous_month_revenue,
+      revenueChange: latest.revenue_change,
+      growthPercentage: latest.growth_percentage,
+    };
+  }, [growth]);
 
   // ------------------------------------------------
   // CHART DATA
@@ -1310,35 +1341,63 @@ export default function Home() {
                 </div>
               </section>
 
-              {/* ADDITIONAL METRICS */}
+              {/* MONTH-OVER-MONTH REVENUE COMPARISON */}
 
-              <section>
-                <div className="mb-4">
-                  <h3 className="text-base font-semibold text-white">
-                    Additional Performance Indicators
-                  </h3>
-                </div>
+              {revenueComparison && (
+                <section className={`${panelClass} p-5 sm:p-6`}>
+                  <div className="mb-5">
+                    <h3 className="text-base font-semibold text-white">
+                      Month-over-Month Revenue Comparison
+                    </h3>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <SmallMetricCard
-                    title="Return Rate"
-                    value={formatPercentage(metrics.return_rate_percentage)}
-                    icon={RefreshCw}
-                  />
+                    <p className="mt-1 text-xs text-slate-500">
+                      Latest available reporting month compared with the previous month
+                    </p>
+                  </div>
 
-                  <SmallMetricCard
-                    title="Discount Rate"
-                    value={formatPercentage(metrics.discount_rate_percentage)}
-                    icon={DollarSign}
-                  />
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <MetricCard
+                      title={`Current Month (${formatMonth(revenueComparison.currentMonth)})`}
+                      value={formatCurrency(
+                        revenueComparison.currentRevenue,
+                        currency
+                      )}
+                      description="Latest month's net revenue"
+                      icon={DollarSign}
+                    />
 
-                  <SmallMetricCard
-                    title="Net Quantity Sold"
-                    value={formatNumber(metrics.net_quantity_sold)}
-                    icon={Package}
-                  />
-                </div>
-              </section>
+                    <MetricCard
+                      title={
+                        revenueComparison.previousMonth
+                          ? `Previous Month (${formatMonth(revenueComparison.previousMonth)})`
+                          : "Previous Month"
+                      }
+                      value={formatCurrency(
+                        revenueComparison.previousRevenue,
+                        currency
+                      )}
+                      description="Previous month's net revenue"
+                      icon={CalendarDays}
+                    />
+
+                    <MetricCard
+                      title="Revenue Change"
+                      value={formatCurrency(
+                        revenueComparison.revenueChange,
+                        currency
+                      )}
+                      description={
+                        revenueComparison.growthPercentage === null
+                          ? "Percentage change unavailable"
+                          : `${formatPercentage(
+                              revenueComparison.growthPercentage
+                            )} compared with previous month`
+                      }
+                      icon={TrendingUp}
+                    />
+                  </div>
+                </section>
+              )}
 
               {/* REVENUE CHART */}
 
@@ -1378,6 +1437,36 @@ export default function Home() {
                   data={chartData}
                   currency={currency}
                 />
+              </section>
+
+              {/* OPERATIONAL PERFORMANCE */}
+
+              <section>
+                <div className="mb-4">
+                  <h3 className="text-base font-semibold text-white">
+                    Operational Performance
+                  </h3>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <SmallMetricCard
+                    title="Return Rate"
+                    value={formatPercentage(metrics.return_rate_percentage)}
+                    icon={RefreshCw}
+                  />
+
+                  <SmallMetricCard
+                    title="Discount Rate"
+                    value={formatPercentage(metrics.discount_rate_percentage)}
+                    icon={DollarSign}
+                  />
+
+                  <SmallMetricCard
+                    title="Net Quantity Sold"
+                    value={formatNumber(metrics.net_quantity_sold)}
+                    icon={Package}
+                  />
+                </div>
               </section>
 
               {/* BUSINESS INSIGHTS */}

@@ -1,4 +1,5 @@
-﻿
+
+import logging
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -124,8 +125,13 @@ def test_unsupported_file_returns_standard_error(client):
     }
 
 
-def test_unexpected_error_returns_safe_response(client):
-    """Unexpected errors should return HTTP 500 without leaking details."""
+def test_unexpected_error_returns_safe_response(client, caplog):
+    """Unexpected errors return safe responses and detailed server logs."""
+
+    caplog.set_level(
+        logging.ERROR,
+        logger="backend.app.core.exception_handlers",
+    )
 
     def trigger_unexpected_error():
         raise RuntimeError("Sensitive internal database information")
@@ -164,3 +170,21 @@ def test_unexpected_error_returns_safe_response(client):
     }
 
     assert "Sensitive internal database information" not in response.text
+
+    error_records = [
+        record
+        for record in caplog.records
+        if record.name == "backend.app.core.exception_handlers"
+        and record.message == "Unexpected API error occurred."
+    ]
+
+    assert len(error_records) == 1
+
+    log_record = error_records[0]
+    assert log_record.exc_info is not None
+    assert isinstance(log_record.exc_info[1], RuntimeError)
+    assert (
+        "Sensitive internal database information"
+        in str(log_record.exc_info[1])
+    )
+    assert log_record.exc_info[2] is not None

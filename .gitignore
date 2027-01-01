@@ -56,3 +56,8 @@ create_isolation_test_account.py
 # Frontend backup files
 *.backup
 *.before-*
+
+# Local development certificate
+/caddy-root.crt
+# Temporary inspection scripts
+/phase5*.ps1

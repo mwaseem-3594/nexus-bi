@@ -1,0 +1,29 @@
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+RUN groupadd --system nexus && \
+    useradd --system --gid nexus --create-home nexus
+
+COPY requirements.txt ./requirements.txt
+
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY --chown=nexus:nexus backend/__init__.py ./backend/__init__.py
+COPY --chown=nexus:nexus backend/app ./backend/app
+COPY --chown=nexus:nexus backend/scripts ./backend/scripts
+COPY --chown=nexus:nexus migrations ./migrations
+COPY --chown=nexus:nexus alembic.ini ./alembic.ini
+
+RUN mkdir -p /app/storage/datasets && \
+    chown -R nexus:nexus /app/storage
+
+USER nexus
+
+EXPOSE 8000
+
+CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]

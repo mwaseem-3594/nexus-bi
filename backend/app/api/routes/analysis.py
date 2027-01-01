@@ -82,6 +82,13 @@ def check_report_availability(
             "Business Performance Reports are only available for retail-compatible analyses.",
         )
 
+    if analysis.data_quality is None:
+        return (
+            False,
+            "Saved analysis is missing its data quality report. "
+            "Please run the analysis again.",
+        )
+
     return True, None
 
 
