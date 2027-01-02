@@ -1,4 +1,5 @@
 
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -16,10 +17,15 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Use the same database URL as the FastAPI application.
+# Use a dedicated migration URL when configured.
+# Fall back to the application URL for local development and tests.
+MIGRATION_DATABASE_URL = (
+    os.getenv("NEXUS_BI_MIGRATION_DATABASE_URL") or DATABASE_URL
+)
+
 config.set_main_option(
     "sqlalchemy.url",
-    DATABASE_URL.replace("%", "%%"),
+    MIGRATION_DATABASE_URL.replace("%", "%%"),
 )
 
 # Tell Alembic which SQLAlchemy metadata to inspect.

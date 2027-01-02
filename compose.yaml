@@ -23,7 +23,7 @@ services:
       dockerfile: Dockerfile.backend
     restart: "no"
     env_file:
-      - .env.docker
+      - .env.docker.migrate
     environment:
       NEXUS_BI_STORAGE_DIR: /app/storage
     depends_on:
@@ -37,7 +37,7 @@ services:
       dockerfile: Dockerfile.backend
     restart: unless-stopped
     env_file:
-      - .env.docker
+      - .env.docker.backend
     environment:
       NEXUS_BI_STORAGE_DIR: /app/storage
     volumes:
